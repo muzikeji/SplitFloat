@@ -1,3 +1,5 @@
+include $(THEOS)/makefiles/common.mk
+
 BUNDLE_NAME = SplitFloatPrefs
 
 SplitFloatPrefs_FILES = SFRootListController.m
