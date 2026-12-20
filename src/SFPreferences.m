@@ -51,6 +51,13 @@ NSString *const SFPreferencesChangedNotification = @"com.muzikeji.splitfloat.pre
     notify_post(SFPreferencesChangedNotification.UTF8String);
 }
 
++ (void)setInteger:(NSInteger)value forKey:(NSString *)key {
+    CFPreferencesSetAppValue((__bridge CFStringRef)key,
+                             (__bridge CFNumberRef)@(value),
+                             (__bridge CFStringRef)SFPreferencesDomain);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)SFPreferencesDomain);
+}
+
 + (void)removeValueForKey:(NSString *)key {
     if (key.length == 0) return;
     CFPreferencesSetAppValue((__bridge CFStringRef)key, NULL,

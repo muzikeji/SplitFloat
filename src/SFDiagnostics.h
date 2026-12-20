@@ -7,6 +7,11 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 
+/// 落盘日志：SpringBoard 里 UI 全挂时也能取到证据
+void SFFileLog(NSString *format, ...);
+/// 每次 SpringBoard 启动写一次心跳文件（含时间戳），用于确认 tweak 到底有没有加载
+void SFWriteHeartbeat(void);
+
 @interface SFDiagnostics : NSObject
 
 + (instancetype)shared;

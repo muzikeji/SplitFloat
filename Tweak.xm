@@ -4,6 +4,7 @@
 #import "SFWindowManager.h"
 #import "SFSceneRegistry.h"
 #import "SFConfig.h"
+#import "SFDiagnostics.h"
 
 // Logos 需要知道父类，否则 self 是个前向类，拿不到 .view
 @interface SBHomeScreenViewController : UIViewController
@@ -23,7 +24,9 @@
 
 - (void)applicationDidFinishLaunching:(id)application {
     %orig;
+    SFFileLog(@"SpringBoard didFinishLaunching，开始初始化");
     [[SFWindowManager sharedInstance] start];
+    SFFileLog(@"初始化完成");
 }
 
 %end
@@ -67,10 +70,14 @@
 %hook UIMutableApplicationSceneSettings
 
 - (void)setDeactivationReasons:(unsigned long long)reasons {
-    if (reasons != 0 && [SFSceneRegistry shouldBlockDeactivationForSettings:self]) {
-        // 拦截去激活原因，场景就不会被拆掉
-        %orig(0ULL);
-        return;
+    @try {
+        if (reasons != 0 && [SFSceneRegistry shouldBlockDeactivationForSettings:self]) {
+            // 拦截去激活原因，场景就不会被拆掉
+            %orig(0ULL);
+            return;
+        }
+    } @catch (NSException *e) {
+        SFFileLog(@"去激活拦截异常: %@", e.reason);
     }
     %orig;
 }
@@ -96,6 +103,7 @@
 %ctor {
     @autoreleasepool {
         [SFSceneRegistry markHooksInstalled];
-        SFLog(@"SplitFloat 1.6.1 注入 SpringBoard（场景保活 + 全局唤出）");
+        SFWriteHeartbeat();
+        SFLog(@"SplitFloat 1.7.0 注入 SpringBoard（保活 + 全局唤出 + 落盘日志）");
     }
 }

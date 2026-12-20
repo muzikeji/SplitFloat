@@ -236,7 +236,7 @@ static NSString *const kKeyKillOnClose     = @"SFKillAppOnClose";
     NSString *key = objc_getAssociatedObject(segmented, "SFKey");
     if (key.length == 0) return;
     NSInteger touches = segmented.selectedSegmentIndex + 2;
-    [SFPreferences setFloat:(CGFloat)touches forKey:key];
+    [SFPreferences setInteger:touches forKey:key];
     SFLog(@"设置 %@ = %ld", key, (long)touches);
 }
 

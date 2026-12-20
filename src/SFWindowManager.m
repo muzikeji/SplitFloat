@@ -1,4 +1,5 @@
 #import "SFWindowManager.h"
+#import "SFDiagnostics.h"
 #import "SFFloatingWindow.h"
 #import "SFEdgeHandleWindow.h"
 #import "SFAppPickerViewController.h"
@@ -66,6 +67,10 @@
     SFLog(@"加载完成，等待 SpringBoard 就绪");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
+        SFFileLog(@"入口状态：把手=%@ 手势=%@（%@ 指）",
+                  [SFPreferences boolForKey:@"SFEnableEdgeHandle" fallback:YES] ? @"开" : @"关",
+                  [SFPreferences boolForKey:@"SFEnableSummonGesture" fallback:YES] ? @"开" : @"关",
+                  @([SFPreferences integerForKey:@"SFSummonTouchCount" fallback:3]));
         [self ensureUsableEntryPoint];
         [[SFEdgeHandleWindow sharedHandle] install];
 
@@ -184,6 +189,7 @@
     if (self.lastSummonTapTime > 0 && (now - self.lastSummonTapTime) < 0.6) {
         self.lastSummonTapTime = 0;
         SFLog(@"全局手势唤出（%ld 指双击）", (long)fingers);
+        SFFileLog(@"全局手势命中：%ld 指双击", (long)fingers);
         [self summonAppPicker];
     } else {
         self.lastSummonTapTime = now;
