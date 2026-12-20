@@ -18,6 +18,8 @@ typedef void (^SFSceneStartCompletion)(BOOL ok, NSString *message);
 @property (nonatomic, strong, readonly) UIView *contentView;   // 屏幕尺寸的内容容器，由小窗负责缩放
 @property (nonatomic, strong, readonly) id scene;
 @property (nonatomic, readonly) BOOL running;
+// 图层数量变化（陆续渲染出来时通知上层更新提示）
+@property (nonatomic, copy) void (^onLayersUpdated)(NSUInteger count);
 
 - (instancetype)initWithBundleIdentifier:(NSString *)bundleIdentifier;
 

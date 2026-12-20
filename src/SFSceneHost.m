@@ -225,6 +225,7 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 
     self.lastLayerCount = added;
     SFLog(@"%@ 宿主图层 %lu 个", self.bundleIdentifier, (unsigned long)added);
+    if (self.onLayersUpdated) self.onLayersUpdated(added);
 }
 
 #pragma mark - 关闭

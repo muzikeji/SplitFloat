@@ -27,6 +27,9 @@
 @property (nonatomic) CGPoint panStartPoint;
 @property (nonatomic) BOOL collapsed;
 @property (nonatomic) BOOL fullscreen;
+
+- (void)handleLayersUpdated:(NSUInteger)count;
+- (void)updateContentLayout;
 @property (nonatomic) BOOL started;
 
 @end
@@ -405,6 +408,12 @@
 
 - (void)startScene {
     _sceneHost = [[SFSceneHost alloc] initWithBundleIdentifier:self.appInfo.bundleIdentifier];
+    __weak typeof(self) weakWindow = self;
+    _sceneHost.onLayersUpdated = ^(NSUInteger count) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakWindow handleLayersUpdated:count];
+        });
+    };
 
     _hintLabel.hidden = NO;
     _hintLabel.text = @"正在启动…";
@@ -419,6 +428,24 @@
             [self handleSceneStartResult:ok message:message];
         });
     }];
+}
+
+- (void)handleLayersUpdated:(NSUInteger)count {
+    UIView *content = _sceneHost.contentView;
+    if (count > 0 && content) {
+        if (content.superview != _sceneContainer) [_sceneContainer addSubview:content];
+        [self updateContentLayout];
+        [_sceneContainer bringSubviewToFront:_hintLabel];
+        _hintLabel.hidden = YES;
+        [_spinner stopAnimating];
+        _spinner.hidden = YES;
+        return;
+    }
+    if (_sceneContainer.subviews.count <= 2) {
+        _hintLabel.hidden = NO;
+        [_sceneContainer bringSubviewToFront:_hintLabel];
+        _hintLabel.text = @"场景已拿到，但还没有图层\nApp 可能被系统挂起了，点这里重试";
+    }
 }
 
 - (void)handleSceneStartResult:(BOOL)ok message:(NSString *)message {
