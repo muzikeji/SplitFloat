@@ -216,7 +216,7 @@ static NSString *SFBundleIdentifierForIconView(SBIconView *iconView) {
         } else {
             SFFileLog(@"未安装场景保活 hook（开关关闭）");
         }
-        SFLog(@"SplitFloat 2.5.0 注入 SpringBoard");
+        SFLog(@"SplitFloat 2.6.1 注入 SpringBoard");
 
         // 兜底：即使 applicationDidFinishLaunching 的 hook 没命中，也自己起一次
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),

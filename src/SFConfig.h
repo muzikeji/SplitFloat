@@ -10,7 +10,15 @@
 #import <UIKit/UIKit.h>
 
 // 日志同时进 NSLog 和插件自检页（手机上可直接截图）
-extern void SFDiagAddLine(NSString *line);
+#ifdef __cplusplus
+extern "C" {
+#endif
+// 注意：Tweak.xm 是 ObjC++，这里必须 extern "C"，否则会按 C++ 名字修饰去找符号，
+// dyld 在 SpringBoard 里直接报 symbol not found，整个 dylib 不加载（表现为「文件全在、日志全无」）。
+void SFDiagAddLine(NSString *line);
+#ifdef __cplusplus
+}
+#endif
 
 #define SFLog(fmt, ...) do { \
     NSString *__sfLine = [NSString stringWithFormat:(fmt), ##__VA_ARGS__]; \
