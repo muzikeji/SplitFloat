@@ -170,6 +170,7 @@ static void SFRespring(void) {
         [specs addObject:[self sliderRow:@"把手透明度" key:@"SFEdgeHandleAlpha"
                                 fallback:0.35 min:0.05 max:1.0 interval:0.05]];
         [specs addObject:[self switchRow:@"桌面多指双击" key:@"SFEnableSummonGesture" fallback:YES]];
+        [specs addObject:[self switchRow:@"图标长按「悬浮启动」" key:@"SFEnableIconMenu" fallback:YES]];
         [specs addObject:[self segmentRow:@"手指数" key:@"SFSummonTouchCount"
                                    values:@[@2, @3, @4]
                                    titles:@[@"两指", @"三指", @"四指"]

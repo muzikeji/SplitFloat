@@ -20,6 +20,8 @@
 - (void)ensureHandleVisible;
 
 - (void)openAppInfo:(SFAppInfo *)info;
+/// 按 bundle id 直接开小窗（供图标长按菜单使用）
+- (void)openFloatingForBundleIdentifier:(NSString *)bundleIdentifier;
 - (void)closeFloatingWindowForBundleIdentifier:(NSString *)bundleIdentifier;
 - (void)closeAllFloatingWindows;
 

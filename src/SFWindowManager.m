@@ -509,6 +509,16 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     SFLog(@"打开小窗 %@（当前 %lu 个）", info.bundleIdentifier, (unsigned long)self.windows.count);
 }
 
+- (void)openFloatingForBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return;
+    SFAppInfo *info = [[SFAppInfo alloc] init];
+    info.bundleIdentifier = bundleIdentifier;
+    info.displayName = nil;
+    info.icon = [SFAppInfo iconForBundleIdentifier:bundleIdentifier];
+    SFFileLog(@"图标菜单：悬浮启动 %@", bundleIdentifier);
+    [self openAppInfo:info];
+}
+
 - (void)closeFloatingWindowForBundleIdentifier:(NSString *)bundleIdentifier {
     SFFloatingWindow *window = self.windows[bundleIdentifier];
     if (!window) return;

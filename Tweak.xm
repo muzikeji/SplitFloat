@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
+#import <objc/message.h>
 
 #import "SFWindowManager.h"
 #import "SFSceneRegistry.h"
@@ -43,6 +44,100 @@
     %orig;
     [[SFWindowManager sharedInstance] attachSummonGestureToView:self.view];
     [[SFWindowManager sharedInstance] ensureHandleVisible];
+}
+
+%end
+
+// ============================================================
+// 图标长按菜单里加「悬浮启动」。
+// 不自己造菜单，而是包住系统返回的 UIContextMenuConfiguration，
+// 在它的 actionProvider 里把系统菜单取出来、追加一项再返回，
+// 这样原生「移除 App / 编辑主屏幕 / 分享」等全部保留。
+// ============================================================
+
+@interface SBIconView : UIView
+@end
+
+@interface SBIconView (SplitFloatMenu)
+- (id)contextMenuInteraction:(id)interaction configurationForMenuAtLocation:(CGPoint)location;
+@end
+
+static NSString *SFBundleIdentifierForIconView(SBIconView *iconView) {
+    @try {
+        id icon = [iconView valueForKey:@"icon"];
+        if (!icon) return nil;
+
+        for (NSString *selectorName in @[@"applicationBundleID", @"applicationBundleIdentifier"]) {
+            SEL selector = NSSelectorFromString(selectorName);
+            if ([icon respondsToSelector:selector]) {
+                id value = ((id (*)(id, SEL))objc_msgSend)(icon, selector);
+                if ([value isKindOfClass:[NSString class]] && [value length]) return value;
+            }
+        }
+
+        id application = [icon valueForKey:@"application"];
+        if (application) {
+            SEL selector = NSSelectorFromString(@"bundleIdentifier");
+            if ([application respondsToSelector:selector]) {
+                id value = ((id (*)(id, SEL))objc_msgSend)(application, selector);
+                if ([value isKindOfClass:[NSString class]] && [value length]) return value;
+            }
+        }
+    } @catch (NSException *e) {
+        SFFileLog(@"取图标 bundle id 异常: %@", e.reason);
+    }
+    return nil;
+}
+
+%hook SBIconView
+
+- (id)contextMenuInteraction:(id)interaction configurationForMenuAtLocation:(CGPoint)location {
+    id configuration = %orig;
+    if (![SFPreferences boolForKey:@"SFEnableIconMenu" fallback:YES]) return configuration;
+    if (!configuration) return configuration;
+
+    NSString *bundleIdentifier = SFBundleIdentifierForIconView(self);
+    if (bundleIdentifier.length == 0) return configuration;
+
+    id previewProvider = nil;
+    id actionProvider = nil;
+    @try {
+        previewProvider = [configuration valueForKey:@"previewProvider"];
+        actionProvider = [configuration valueForKey:@"actionProvider"];
+    } @catch (NSException *e) {
+    }
+
+    UIContextMenuConfiguration *wrapped =
+        [UIContextMenuConfiguration configurationWithIdentifier:[configuration valueForKey:@"identifier"]
+                                               previewProvider:previewProvider
+                                                actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggestedActions) {
+        UIMenu *menu = nil;
+        if (actionProvider) {
+            @try {
+                UIMenu *(^provider)(NSArray<UIMenuElement *> *) = actionProvider;
+                menu = provider(suggestedActions);
+            } @catch (NSException *e) {
+                SFFileLog(@"调用系统菜单构造器异常: %@", e.reason);
+            }
+        }
+
+        UIAction *floatAction =
+            [UIAction actionWithTitle:@"悬浮启动"
+                                image:[UIImage systemImageNamed:@"rectangle.on.rectangle"]
+                           identifier:nil
+                              handler:^(UIAction *action) {
+            SFFileLog(@"图标菜单点击：悬浮启动 %@", bundleIdentifier);
+            [[SFWindowManager sharedInstance] openFloatingForBundleIdentifier:bundleIdentifier];
+        }];
+        floatAction.attributes = 0;
+
+        if ([menu isKindOfClass:[UIMenu class]]) {
+            return [menu menuByReplacingChildren:[menu.children arrayByAddingObject:floatAction]];
+        }
+        return [UIMenu menuWithTitle:@"" children:@[floatAction]];
+    }];
+
+    return wrapped ?: configuration;
 }
 
 %end
