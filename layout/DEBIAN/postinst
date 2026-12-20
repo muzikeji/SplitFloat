@@ -1,17 +1,54 @@
 #!/bin/sh
-# 安装后：重置一次设置（避免继承「把手关掉 + 手势失效」的死锁状态），
-# 并写一份安装诊断，便于定位「插件根本没加载」这类问题。
-P=/var/mobile/Library/Caches/SplitFloat.install
+# SplitFloat 安装脚本
+#
+# roothide / rootless / rootful 三种环境的注入目录不同，dpkg 只会装到它自己
+# 算出来的那一个。这里把本体和设置 bundle 复制到「所有已存在的注入目录」，
+# 保证 Loader 扫哪个都能找到，避免出现「设置面板有、插件完全不加载」。
+
+REPORT=/var/mobile/Library/Caches/SplitFloat.install
+CANDS="/var/containers/Bundle/Application/.jbroot-*/Library/MobileSubstrate/DynamicLibraries /var/jb/Library/MobileSubstrate/DynamicLibraries /Library/MobileSubstrate/DynamicLibraries"
+
 {
   echo "SplitFloat install report"
   echo "date: $(date)"
-  echo "pwd: $(pwd)"
-  echo "jailbreak root check:"
-  ls -d /var/jb 2>/dev/null || echo "  /var/jb 不存在"
-  ls -d /var/containers/Bundle/Application/.jbroot-* 2>/dev/null | head -3 || true
-  echo "installed files:"
-  dpkg -L com.muzikeji.splitfloat 2>/dev/null || echo "  dpkg -L 不可用"
-} > "$P" 2>&1
+} > "$REPORT" 2>/dev/null
+
+# 找到已装好的那份作为源
+SRC=""
+for cand in $CANDS; do
+  [ -f "$cand/SplitFloat.dylib" ] && SRC="$cand"
+done
+echo "source: ${SRC:-none}" >> "$REPORT"
+
+if [ -n "$SRC" ]; then
+  PKGDL=$(dirname "$SRC")
+  for cand in $CANDS; do
+    [ -d "$cand" ] || continue
+    [ "$cand" = "$SRC" ] && continue
+    echo "sync -> $cand" >> "$REPORT"
+    cp -f "$SRC/SplitFloat.dylib" "$cand/SplitFloat.dylib" 2>>"$REPORT"
+    cp -f "$SRC/SplitFloat.plist" "$cand/SplitFloat.plist" 2>>"$REPORT"
+    chmod 755 "$cand/SplitFloat.dylib" 2>/dev/null
+    chown 0:0 "$cand/SplitFloat.dylib" "$cand/SplitFloat.plist" 2>/dev/null
+  done
+
+  # 设置 bundle + PreferenceLoader 入口
+  for root in $(echo $CANDS | tr ' ' '\n' | sed 's#/Library/MobileSubstrate/DynamicLibraries##' | sort -u); do
+    [ -d "$root/Library/PreferenceBundles" ] || continue
+    echo "prefs -> ${root:-/}" >> "$REPORT"
+    rm -rf "$root/Library/PreferenceBundles/SplitFloatPrefs.bundle"
+    cp -R "$PKGDL/PreferenceBundles/SplitFloatPrefs.bundle" "$root/Library/PreferenceBundles/" 2>>"$REPORT"
+    chown -R 0:0 "$root/Library/PreferenceBundles/SplitFloatPrefs.bundle" 2>/dev/null
+    mkdir -p "$root/Library/PreferenceLoader/Preferences"
+    cp -f "$PKGDL/PreferenceLoader/Preferences/SplitFloat.plist" "$root/Library/PreferenceLoader/Preferences/" 2>>"$REPORT"
+    chown 0:0 "$root/Library/PreferenceLoader/Preferences/SplitFloat.plist" 2>/dev/null
+  done
+fi
+
+{
+  echo "dpkg -L:"
+  dpkg -L com.muzikeji.splitfloat 2>&1
+} >> "$REPORT"
 
 rm -f /var/mobile/Library/Preferences/com.muzikeji.splitfloat.prefs.plist
 mkdir -p /var/mobile/Library/Caches

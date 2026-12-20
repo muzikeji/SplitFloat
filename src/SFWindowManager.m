@@ -73,6 +73,7 @@
                   @([SFPreferences integerForKey:@"SFSummonTouchCount" fallback:3]));
         [self ensureUsableEntryPoint];
         [[SFEdgeHandleWindow sharedHandle] install];
+        [self showLoadBanner];
 
         // 也可以挂在 SpringBoard 主窗口上，桌面任意位置都能唤出
         UIView *reference = SFFixedReferenceView();
@@ -106,6 +107,56 @@
             [[SFEdgeHandleWindow sharedHandle] applyPreferences];
             [self rebuildSummonGestures];
             [self restack];
+        }];
+    });
+}
+
+// 加载成功横幅：只要 dylib 被 SpringBoard 加载，就会在桌面顶部闪一下。
+// 用户不需要看日志也能判断「插件到底有没有跑起来」。
+- (void)showLoadBanner {
+    CGRect screen = SFScreenBounds();
+    CGFloat width = MIN(screen.size.width - 48.0, 360.0);
+    CGFloat height = 40.0;
+
+    UIWindow *banner = nil;
+    UIWindowScene *scene = SFActiveWindowScene();
+    if (scene) {
+        banner = [[UIWindow alloc] initWithWindowScene:scene];
+    } else {
+        banner = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, width, height)];
+    }
+    banner.windowLevel = UIWindowLevelAlert + 800;
+    banner.backgroundColor = [UIColor clearColor];
+    banner.rootViewController = [[UIViewController alloc] init];
+    banner.rootViewController.view.backgroundColor = [UIColor clearColor];
+
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, width, height)];
+    label.text = @"SplitFloat 已加载 · 右缘把手可唤出";
+    label.textColor = [UIColor whiteColor];
+    label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    label.textAlignment = NSTextAlignmentCenter;
+    label.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.78];
+    label.layer.cornerRadius = height / 2.0;
+    label.layer.masksToBounds = YES;
+    label.frame = CGRectMake(0, 0, width, height);
+
+    banner.rootViewController.view.frame = CGRectMake(0, 0, width, height);
+    [banner.rootViewController.view addSubview:label];
+    banner.frame = CGRectMake((screen.size.width - width) / 2.0,
+                              screen.size.height - height - 96.0,
+                              width,
+                              height);
+    banner.hidden = NO;
+    banner.alpha = 1.0;
+
+    SFFileLog(@"显示加载横幅");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [UIView animateWithDuration:0.35 animations:^{
+            banner.alpha = 0.0;
+        } completion:^(BOOL finished) {
+            banner.hidden = YES;
+            banner.rootViewController = nil;
         }];
     });
 }
