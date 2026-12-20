@@ -3,6 +3,7 @@
 #import "SFUtil.h"
 #import "SFPreferences.h"
 #import "SFConfig.h"
+#import "SFDiagnostics.h"
 
 @interface SFEdgeHandleWindow ()
 @property (nonatomic, strong) UIView *pill;
