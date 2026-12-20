@@ -3,6 +3,8 @@
 #import "SFEdgeHandleWindow.h"
 #import "SFAppPickerViewController.h"
 #import "SFSettingsViewController.h"
+#import "SFDiagnosticsViewController.h"
+#import "SFDiagnostics.h"
 #import "SFUtil.h"
 #import "SFPreferences.h"
 #import "SFSceneRegistry.h"
@@ -13,6 +15,7 @@
 @property (nonatomic, strong) NSMutableArray<NSString *> *openOrder;
 @property (nonatomic, strong) UIWindow *pickerWindow;
 @property (nonatomic, strong) UIWindow *settingsWindow;
+@property (nonatomic, strong) UIWindow *diagnosticsWindow;
 @property (nonatomic, strong) NSHashTable<UIView *> *summonViews;
 @property (nonatomic, strong) NSMutableArray<UIGestureRecognizer *> *summonGestures;
 @property (nonatomic) BOOL started;
@@ -160,6 +163,16 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         });
     };
 
+    picker.onOpenDiagnostics = ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        [self hidePicker];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [self presentDiagnostics];
+        });
+    };
+
     picker.onDismiss = ^{
         __strong typeof(weakSelf) self = weakSelf;
         [self hidePicker];
@@ -201,6 +214,36 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     [UIView animateWithDuration:0.2 animations:^{
         window.alpha = 1.0;
     }];
+}
+
+- (void)presentDiagnostics {
+    if (self.diagnosticsWindow && !self.diagnosticsWindow.hidden) {
+        [self.diagnosticsWindow makeKeyAndVisible];
+        return;
+    }
+
+    SFDiagnosticsViewController *vc = [[SFDiagnosticsViewController alloc] init];
+    vc.bundleIdentifier = [[SFDiagnostics shared] probeLastBundleIdentifier];
+
+    UIWindowScene *scene = SFActiveWindowScene();
+    UIWindow *window = scene ? [[UIWindow alloc] initWithWindowScene:scene]
+                             : [[UIWindow alloc] initWithFrame:SFScreenBounds()];
+    window.frame = SFScreenBounds();
+    window.windowLevel = SFWindowLevelExternalLayer - 90.0;
+    window.backgroundColor = [UIColor clearColor];
+    window.rootViewController = vc;
+    window.hidden = NO;
+
+    __weak typeof(self) weakSelf = self;
+    vc.onDismiss = ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        UIWindow *w = self.diagnosticsWindow;
+        self.diagnosticsWindow = nil;
+        w.hidden = YES;
+        w.rootViewController = nil;
+    };
+
+    self.diagnosticsWindow = window;
 }
 
 - (void)hideSettings {
@@ -255,6 +298,8 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         [self restack];
         return;
     }
+
+    [[SFDiagnostics shared] rememberProbeBundleIdentifier:info.bundleIdentifier];
 
     SFFloatingWindow *window = [[SFFloatingWindow alloc] initWithAppInfo:info];
     window.levelOffset = (CGFloat)self.windows.count;

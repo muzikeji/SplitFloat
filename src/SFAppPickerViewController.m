@@ -70,6 +70,10 @@ static NSString *const SFAppCellIdentifier = @"SFAppCell";
 @property (nonatomic, strong) NSArray<SFAppInfo *> *allApps;
 @property (nonatomic, strong) NSArray<SFAppInfo *> *filteredApps;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, UIImage *> *iconCache;
+
+- (void)buildBottomBar;
+- (void)handleDiagnostics;
+- (void)handleSettings;
 @end
 
 @implementation SFAppPickerViewController
@@ -84,6 +88,7 @@ static NSString *const SFAppCellIdentifier = @"SFAppCell";
     [self buildHeader];
     [self buildSearchBar];
     [self buildTableView];
+    [self buildBottomBar];
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSArray<SFAppInfo *> *apps = [SFAppListProvider allUserApps];
@@ -144,6 +149,46 @@ static NSString *const SFAppCellIdentifier = @"SFAppCell";
     _searchBar.barStyle = UIBarStyleBlack;
     _searchBar.tintColor = [UIColor whiteColor];
     [self.view addSubview:_searchBar];
+}
+
+- (void)buildBottomBar {
+    CGFloat height = 54.0;
+    CGFloat y = self.view.bounds.size.height - height - 12.0;
+
+    UIVisualEffectView *bar = [[UIVisualEffectView alloc] initWithEffect:
+        [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
+    bar.frame = CGRectMake(16, y, self.view.bounds.size.width - 32, height);
+    bar.layer.cornerRadius = 16.0;
+    bar.clipsToBounds = YES;
+    bar.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+    [self.view addSubview:bar];
+
+    UIButton *settings = [UIButton buttonWithType:UIButtonTypeSystem];
+    [settings setTitle:@"设置" forState:UIControlStateNormal];
+    [settings setImage:[UIImage systemImageNamed:@"gearshape.fill"] forState:UIControlStateNormal];
+    settings.tintColor = [UIColor whiteColor];
+    settings.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    settings.frame = CGRectMake(8, 0, (bar.bounds.size.width - 16) / 2.0, height);
+    [settings addTarget:self action:@selector(handleSettings) forControlEvents:UIControlEventTouchUpInside];
+    [bar.contentView addSubview:settings];
+
+    UIButton *diagnose = [UIButton buttonWithType:UIButtonTypeSystem];
+    [diagnose setTitle:@"自检" forState:UIControlStateNormal];
+    [diagnose setImage:[UIImage systemImageNamed:@"stethoscope"] forState:UIControlStateNormal];
+    diagnose.tintColor = [UIColor whiteColor];
+    diagnose.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    diagnose.frame = CGRectMake(8 + (bar.bounds.size.width - 16) / 2.0, 0,
+                                (bar.bounds.size.width - 16) / 2.0, height);
+    [diagnose addTarget:self action:@selector(handleDiagnostics) forControlEvents:UIControlEventTouchUpInside];
+    [bar.contentView addSubview:diagnose];
+
+    // 列表底部留出空间，别被这条挡住
+    self.tableView.contentInset = UIEdgeInsetsMake(0, 0, height + 24.0, 0);
+    self.tableView.scrollIndicatorInsets = self.tableView.contentInset;
+}
+
+- (void)handleDiagnostics {
+    if (self.onOpenDiagnostics) self.onOpenDiagnostics();
 }
 
 - (void)buildTableView {

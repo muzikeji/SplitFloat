@@ -9,7 +9,14 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 
-#define SFLog(fmt, ...) NSLog((@"[SplitFloat] " fmt), ##__VA_ARGS__)
+// 日志同时进 NSLog 和插件自检页（手机上可直接截图）
+extern void SFDiagAddLine(NSString *line);
+
+#define SFLog(fmt, ...) do { \
+    NSString *__sfLine = [NSString stringWithFormat:(fmt), ##__VA_ARGS__]; \
+    NSLog(@"[SplitFloat] %@", __sfLine); \
+    SFDiagAddLine(__sfLine); \
+} while (0)
 
 // MARK: - 窗口层级
 // 必须高于普通 App 窗口（0）与状态栏（1000）。这里取一个远高于系统 alert 的值，

@@ -30,7 +30,9 @@ SplitFloat_FILES = Tweak.xm \
 	src/SFAppInfo.m \
 	src/SFAppListProvider.m \
 	src/SFAppPickerViewController.m \
-	src/SFSettingsViewController.m
+	src/SFSettingsViewController.m \
+	src/SFDiagnostics.m \
+	src/SFDiagnosticsViewController.m
 
 SplitFloat_CFLAGS = -fobjc-arc -Isrc -Wall
 SplitFloat_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore

@@ -14,6 +14,7 @@
 - (void)attachSummonGestureToView:(UIView *)view;
 - (void)summonAppPicker;
 - (void)presentSettings;
+- (void)presentDiagnostics;
 
 - (void)openAppInfo:(SFAppInfo *)info;
 - (void)closeFloatingWindowForBundleIdentifier:(NSString *)bundleIdentifier;
