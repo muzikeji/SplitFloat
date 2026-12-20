@@ -14,7 +14,7 @@ void SFDiagAddLine(NSString *line) {
     [[SFDiagnostics shared] addLine:line];
 }
 
-static NSString *SFLogFilePath(void) {
+__attribute__((unused)) static NSString *SFLogFilePath(void) {
     return @"/var/mobile/Library/Caches/SplitFloat.log";
 }
 
