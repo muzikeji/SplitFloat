@@ -15,6 +15,14 @@ static NSString *const kSFVersion = @"2.4.0";
 
 // 在设置里直接做自检：设置面板本身能加载（说明 bundle 没问题），
 // 那就让它替我们去查「插件本体到底有没有被 SpringBoard 加载」。
+static NSString *SFPrimaryPath(void) {
+#ifdef ROOTHIDE_BUILD
+    return jbroot(SF_SETTINGS_RELATIVE);
+#else
+    return SF_SETTINGS_RELATIVE;
+#endif
+}
+
 static NSString *SFBundleDiagnosis(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSMutableArray *lines = [NSMutableArray array];
@@ -46,8 +54,7 @@ static NSString *SFBundleDiagnosis(void) {
         NSString *jbLink = [dl stringByAppendingPathComponent:@".jbroot"];
         NSString *linkTarget = [fm destinationOfSymbolicLinkAtPath:jbLink error:NULL];
         NSString *substrate = [root stringByAppendingPathComponent:@"usr/lib/libsubstrate.dylib"];
-        [lines addObject:[NSString stringWithFormat:@"%@：dylib 有
-  .jbroot 链接 %@ / substrate %@",
+        [lines addObject:[NSString stringWithFormat:@"%@：dylib 有 / .jbroot %@ / substrate %@",
                           [root isEqualToString:@"/"] ? @"真实根" : [root lastPathComponent],
                           linkTarget ? @"有" : @"无",
                           [fm fileExistsAtPath:substrate] ? @"有" : @"无"]];
@@ -60,13 +67,7 @@ static NSString *SFBundleDiagnosis(void) {
     return [lines componentsJoinedByString:@"\n"];
 }
 
-static NSString *SFPrimaryPath(void) {
-#ifdef ROOTHIDE_BUILD
-    return jbroot(SF_SETTINGS_RELATIVE);
-#else
-    return SF_SETTINGS_RELATIVE;
-#endif
-}
+
 
 static NSMutableDictionary *SFLoad(void) {
     NSMutableDictionary *merged = [NSMutableDictionary dictionary];
