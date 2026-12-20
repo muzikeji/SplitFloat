@@ -50,6 +50,8 @@
 // 小窗拿到的场景里图层数是 0，只能看到黑屏。
 // ============================================================
 
+%group SFKeepAliveGroup
+
 %hook FBScene
 
 - (void)updateSettings:(id)settings withTransitionContext:(id)context completion:(id)completion {
@@ -95,6 +97,9 @@
 
 %end
 
+
+%end
+
 // 全局多指双击唤出：不依赖桌面视图，手势/把手失效时仍能进
 %hook UIApplication
 
@@ -113,8 +118,15 @@
 
 %ctor {
     @autoreleasepool {
-        [SFSceneRegistry markHooksInstalled];
         SFWriteHeartbeat();
-        SFLog(@"SplitFloat 1.7.0 注入 SpringBoard（保活 + 全局唤出 + 落盘日志）");
+        // 只有用户在设置里打开「后台渲染」时才安装 FBScene 的两个 hook；
+        // 默认不安装，避免又出现「装上就整个 SpringBoard 起不来」的情况。
+        if ([SFPreferences boolForKey:@"SFEnableKeepAlive" fallback:NO]) {
+            %init(SFKeepAliveGroup);
+            SFFileLog(@"已安装场景保活 hook");
+        } else {
+            SFFileLog(@"未安装场景保活 hook（开关关闭）");
+        }
+        SFLog(@"SplitFloat 2.2.0 注入 SpringBoard");
     }
 }

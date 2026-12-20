@@ -26,6 +26,11 @@ NSArray<NSString *> *SFAllSettingsPaths(void) {
 }
 
 NSString *SFResolvedSettingsPath(void) {
+    static NSString *cached = nil;
+    static NSTimeInterval cachedAt = 0;
+    NSTimeInterval now = CACurrentMediaTime();
+    if (cached && (now - cachedAt) < 3.0) return cached;
+
     NSString *best = nil;
     NSTimeInterval bestStamp = -1;
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -38,7 +43,9 @@ NSString *SFResolvedSettingsPath(void) {
             best = path;
         }
     }
-    return best ?: SF_SETTINGS_RELATIVE;
+    cached = best ?: SF_SETTINGS_RELATIVE;
+    cachedAt = now;
+    return cached;
 }
 
 void SFWriteSettingsToAllPaths(NSDictionary *settings) {
