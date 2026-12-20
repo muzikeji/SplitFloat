@@ -1,5 +1,7 @@
 # SplitFloat
 
+![Build](https://github.com/muzikeji/SplitFloat/actions/workflows/build.yml/badge.svg)
+
 iOS 15～17（Dopamine / roothide 环境实测目标：iOS 16.x、17.x）的**悬浮窗（小窗）**越狱插件。
 在 SpringBoard 里用 FrontBoard 的 `FBScene` 把任意第三方 App 托管进一个可拖动、可缩放的窗口，
 前台 App 照常全屏，小窗浮在最上层。
@@ -51,7 +53,24 @@ make package FINALPACKAGE=1
 roothide 包会输出成 `packages/com.muzikeji.splitfloat_1.0.0_iphoneos-arm64.deb`，
 `Architecture` 由 Theos 自动改写为 roothide 需要的格式，无需手改 `control`。
 
+## CI（GitHub Actions）
+
+`.github/workflows/build.yml`，runner 用 `macos-15`（本账号下 `macos-14` 标签会直接被取消），
+Theos 由 `Sini921/theos-action` 准备（roothide 分支），并缓存 `theos` 目录加速。
+
+- push 到 `main` / 提 PR / 手动 `workflow_dispatch` → 自动 `make package THEOS_PACKAGE_SCHEME=roothide`，
+  产物以 artifact `SplitFloat-deb` 上传，文件名 `SplitFloat-roothide-<短 sha>.deb`。
+- 推 `v*` 标签 → 额外跑 release job，把 deb 挂到 GitHub Release 上。
+
+```bash
+git tag v1.0.0 && git push origin v1.0.0
+```
+
+注意 Theos 会把「弃用 API 告警」当错误（`-Werror=deprecated-declarations`），
+所以代码里不要用 `UIApplication.windows` 这类 iOS 15 起弃用的接口。
+
 ## 安装
+
 
 ```bash
 export THEOS_DEVICE_IP=192.168.x.x
