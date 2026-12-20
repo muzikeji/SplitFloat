@@ -2,123 +2,147 @@
 
 ![Build](https://github.com/muzikeji/SplitFloat/actions/workflows/build.yml/badge.svg)
 
-iOS 15～17（Dopamine / roothide 环境实测目标：iOS 16.x、17.x）的**悬浮窗（小窗）**越狱插件。
-在 SpringBoard 里用 FrontBoard 的 `FBScene` 把任意第三方 App 托管进一个可拖动、可缩放的窗口，
-前台 App 照常全屏，小窗浮在最上层。
+iOS 15～17（Dopamine / roothide，实测目标 iOS 16.x、17.x）的**悬浮窗（小窗）**越狱插件。
+不新建场景，而是把 App **已经在跑的 `FBScene` 图层**挂进 SpringBoard 里一个可拖动缩放的窗口，
+所以画面是真的 App 画面（不再是黑屏），键盘、相机这类独立图层也能一起跟过来。
 
 ## 功能
 
 | 功能 | 说明 |
 | --- | --- |
-| 唤出选择器 | 屏幕右缘细把手点一下；或**桌面三指双击** |
-| 开小窗 | 选择器里点任意 App，即以独立 `FBScene` 打开 |
-| 移动 | 拖标题栏，松手自动吸附左右边缘 |
-| 缩放 | 拖右下角手柄，最小 160×200 |
-| 收起 | 双击标题栏，或点 `−`，只留标题栏 |
-| 全屏 | 点 `⤢`，切到整屏再切回原尺寸 |
-| 关闭 | 点 `✕`，场景随之 `invalidate`，App 留在后台 |
-| 多开 | 不同 App 可同时开多个小窗，层级按打开顺序递增 |
+| 唤出选择器 | 右缘细把手点一下；或桌面多指双击（可在设置里改 2/3/4 指） |
+| 开小窗 | 选择器里点 App，有进程就直接挂图层；冷启动则先挂起态拉起再挂 |
+| 移动 / 吸附 | 拖标题栏，松手自动吸附左右边缘 |
+| 缩放 | 拖右下角手柄，最小 160×200；内部画面按整屏渲染后等比缩放，不重排 App |
+| 收起 / 全屏 / 关闭 | 双击标题栏收起，`⤢` 全屏，`✕` 关闭（可选顺手结束 App） |
+| 多开 | 不同 App 可同时开多个小窗 |
+| 键盘 | 小窗内点输入框，键盘以外部图层窗口浮在最上层，可正常打字 |
+| 相机 | 相机预览作为外部图层一起宿主，扫码/拍照界面可见 |
+| 设置 | 「设置 → SplitFloat」里调尺寸、把手、手势、层级、关闭行为 |
+
+## 版本变更
+
+**1.1.0 —— 修黑屏 + 设置面板 + 键盘/相机**
+
+- 修复 1.0 的致命问题：自己 `createScene` 出来的场景没有任何渲染方，必然是黑屏。
+  改为抓 App 真实场景：`SBSceneManager` 多策略找 `FBScene` → `_UISceneLayerHostContainerView`
+  逐层 `_createHostViewForLayer:` 建宿主视图 → 贴进小窗，每 0.4s 同步一次图层增删。
+- 键盘、相机、Alert 这类 `_UIExternalSceneLayerHostView` 走独立的穿透窗口（level 9200000），
+  否则会被小窗裁剪掉。
+- 保活：场景设置回推 `setForeground:` + 1s 定时 keep-alive + `RBSAssertion`（BackgroundUI）
+  防止被系统挂起；关闭时释放断言。
+- 新增 PreferenceLoader 设置面板；参数不再只能改头文件。
+- 小窗内容按整屏尺寸渲染再等比缩放，App 不会因为窗口小而重排。
+
+**1.0.0** —— 首个版本（自建场景方案，会黑屏，已被 1.1.0 取代）。
 
 ## 目录结构
 
 ```
 SplitFloat/
-├── Makefile                  # Theos 工程，已设置 THEOS_PACKAGE_SCHEME=roothide
-├── control                   # deb 元信息
+├── Makefile                  # Theos 工程，THEOS_PACKAGE_SCHEME=roothide
+├── control                   # deb 元信息（Version 1.1.0）
 ├── SplitFloat.plist          # 只注入 com.apple.springboard
-├── Tweak.xm                  # 两个 hook：启动初始化、桌面手势补挂
+├── Tweak.xm                  # 启动初始化 + 桌面手势补挂
+├── layout/Library/PreferenceLoader/Preferences/SplitFloat.plist
+├── prefs/                    # 设置面板 bundle（SplitFloatPrefs）
+│   ├── SFRootListController.h/.m
+│   └── Resources/Root.plist
 └── src/
-    ├── SFConfig.h            # 所有可调参数（层级/尺寸/手势/把手）
-    ├── SFPrivateAPI.h        # FrontBoard / SpringBoard / LaunchServices 最小私有声明
-    ├── SFUtil.h/.m           # 屏幕尺寸、安全区、固定参考视图
+    ├── SFConfig.h            # 默认参数、窗口层级、手势常量
+    ├── SFPreferences.h/.m    # CFPreferences 读写 + 变更通知
+    ├── SFPrivateAPI.h        # FrontBoard / SpringBoard / RBS 最小私有声明
+    ├── SFUtil.h/.m           # 屏幕尺寸、安全区、窗口枚举
     ├── SFAppInfo.h/.m        # App 模型 + 图标
     ├── SFAppListProvider.h/.m# 枚举用户 App、最近使用排序
-    ├── SFAppPickerViewController.h/.m  # 选择器 UI（搜索 + 列表）
-    ├── SFSceneHost.h/.m      # 核心：FBScene 创建、呈现、改尺寸、销毁
+    ├── SFAppPickerViewController.h/.m
+    ├── SFSceneRegistry.h/.m  # 找 scene、回推前台态、保活、RBS 断言、启动/回桌面
+    ├── SFSceneHost.h/.m      # 场景图层宿主 + 定时同步
+    ├── SFExternalLayerWindow.h/.m # 键盘/相机等外部图层窗口
     ├── SFFloatingWindow.h/.m # 小窗窗口与交互
-    ├── SFEdgeHandleWindow.h/.m # 右缘把手
-    └── SFWindowManager.h/.m  # 总控：手势、选择器、窗口注册表、层级
+    ├── SFEdgeHandleWindow.h/.m
+    └── SFWindowManager.h/.m  # 总控
 ```
 
 ## 编译
 
-需要 Theos（master 分支）与 iOS 15+ SDK，macOS 或 Linux 都可：
-
 ```bash
 export THEOS=/opt/theos
 cd SplitFloat
-make package FINALPACKAGE=1
+make package THEOS_PACKAGE_SCHEME=roothide FINALPACKAGE=1
 ```
 
-roothide 包会输出成 `packages/com.muzikeji.splitfloat_1.0.0_iphoneos-arm64.deb`，
-`Architecture` 由 Theos 自动改写为 roothide 需要的格式，无需手改 `control`。
+产物：`packages/com.muzikeji.splitfloat_1.1.0_iphoneos-arm64.deb`（tweak + prefs bundle 一起打进去）。
 
 ## CI（GitHub Actions）
 
-`.github/workflows/build.yml`，runner 用 `macos-15`（本账号下 `macos-14` 标签会直接被取消），
-Theos 由 `Sini921/theos-action` 准备（roothide 分支），并缓存 `theos` 目录加速。
+`.github/workflows/build.yml`：runner `macos-15`（本账号下 `macos-14` 会被直接 cancelled），
+Theos 由 `Sini921/theos-action@main`（roothide）准备并缓存。
 
-- push 到 `main` / 提 PR / 手动 `workflow_dispatch` → 自动 `make package THEOS_PACKAGE_SCHEME=roothide`，
-  产物以 artifact `SplitFloat-deb` 上传，文件名 `SplitFloat-roothide-<短 sha>.deb`。
-- 推 `v*` 标签 → 额外跑 release job，把 deb 挂到 GitHub Release 上。
+- push `main` / PR / 手动 `workflow_dispatch` → `make package ... roothide`，artifact `SplitFloat-deb`。
+- 推 `v*` 标签 → 额外 release job，把 deb 挂到 GitHub Release。
 
 ```bash
-git tag v1.0.0 && git push origin v1.0.0
+git tag v1.1.0 && git push origin v1.1.0
 ```
 
-注意 Theos 会把「弃用 API 告警」当错误（`-Werror=deprecated-declarations`），
-所以代码里不要用 `UIApplication.windows` 这类 iOS 15 起弃用的接口。
+Theos 把弃用告警当错误（`-Werror=deprecated-declarations`），别用 `UIApplication.windows` 这类接口。
+`Preferences.framework` 不在公开 SDK 里，prefs bundle 用 `-undefined dynamic_lookup` 链接。
 
 ## 安装
 
-
 ```bash
 export THEOS_DEVICE_IP=192.168.x.x
-export THEOS_DEVICE_PORT=22
-make package install          # 自动 scp + dpkg -i + respring
+make package install     # 自动 scp + dpkg -i + respring
 ```
 
-或把 deb 拷到设备，用 Sileo / Zebra 安装后注销（respring）。
+或把 deb 拷到设备用 Sileo / Zebra 安装，**装完必须 respring**（tweak 注入 SpringBoard 才生效）。
 
 ## 使用
 
-1. 桌面右缘会有一条半透明细把手，点一下弹出「小窗运行」选择器（也可桌面三指双击）。
-2. 选一个 App，小窗出现，首次会显示「正在启动…」，冷启动一般 0.5～1.5 秒。
-3. 拖标题栏移动、拖右下角缩放、双击标题栏收起、`✕` 关闭。
+1. 桌面右缘有一条半透明细把手，点它弹出「小窗运行」；桌面多指双击也能唤出。
+2. 选 App。若它已在后台：约 0.3～0.8 秒直接出画面；若是冷启动：先出标题栏 + 「正在启动…」，
+   进程起来后自动挂上画面（一般 1～3 秒）。
+3. 拖标题栏移动、拖右下角缩放、双击标题栏收起、`⤢` 全屏、`✕` 关闭。
+4. 小窗里点输入框即可打字（键盘会浮在窗口上方）；相机/扫码界面同样可用。
 
-## 调参
+## 设置（设置 → SplitFloat）
 
-全在 `src/SFConfig.h`：
+| 项 | 作用 |
+| --- | --- |
+| 小窗宽度 / 高度比例 | 新开小窗的默认尺寸（占屏幕比例） |
+| 右缘把手开关 / 透明度 | 不要把手就关掉，改用多指双击唤出 |
+| 唤出指数（2/3/4 指双击） | 与系统手势冲突时换一个 |
+| 外部图层（键盘/相机） | 关掉后键盘不再跟过来，仅保留小窗画面 |
+| 压过系统弹窗 | 决定小窗层级是否高于 Alert |
+| 关闭小窗时结束 App | 默认只关窗，打开则顺手 `terminate` |
 
-- `SFWindowLevelBase`：小窗层级，默认 9000000，比系统弹窗还高；想让系统弹窗压住小窗就调小。
-- `SFWindowWidthRatio / HeightRatio`：默认尺寸占屏比。
-- `SFEdgeHandleAlpha / Width`：右缘把手的存在感；不想要是把 `SFEnableEdgeHandle` 设 `NO`。
-- `SFSummonTapCount / TouchCount`：唤出手势，默认三指双击。
+改完即时生效（`CFPreferences` + `com.muzikeji.splitfloat.prefschanged` 通知），
+尺寸/把手类改动对新开窗口生效。
 
 ## 实现要点
 
-1. **为什么不能直接 addSubview**：App 的 UI 在其自身进程渲染，SpringBoard 只能通过
-   `FBSceneManager` 建场景 → `uiPresentationManager` 建 presenter → 拿到远程视图。
-2. **冷启动不抢前台**：先 `SBSLaunchApplicationWithIdentifier(bid, true)` 以挂起态拉起进程，
-   轮询 `SBApplication.pid`，再建场景。轮询是异步的，不阻塞 SpringBoard 主线程。
-3. **尺寸同步**：改窗口 frame 后通过 `updateSettingsWithBlock:` 把 `frame` 写回场景设置，
-   App 端会收到新的 `UIWindowScene` 尺寸并重新布局。
-4. **防崩**：所有私有 API 调用都套 `respondsToSelector` + `@try`，某个符号改名只会让该功能
-   失效并打日志，不会把 SpringBoard 带崩。
+1. **为什么 1.0 黑屏**：SpringBoard 里 `createScene` 新建的场景没有任何进程往里面渲染，
+   只有空壳。App 的画面只存在于它自己进程渲染出的图层里。
+2. **抓真场景**：依次尝试 `SBSceneManager._scenesByID`、`workspace._allScenesByID`、
+   `sceneHandle → scene` 映射、`allScenes`，最后深度扫 ivar；命中条件是 bundle id 匹配。
+3. **图层宿主**：`_UISceneLayerHostContainerView initWithScene:debugDescription:` 拿容器，
+   对 `scene.layerManager.layers` 每层 `_createHostViewForLayer:` 建宿主视图；图层变化时整批重建。
+4. **外部图层**：`_UIExternalSceneLayerHostView`（键盘、相机、系统 Alert）单独放一个全屏穿透
+   `UIWindow`（`hitTest:` 对自身返回 nil），层级 9200000，避免被小窗裁剪。
+5. **保活**：`scene.settings.mutableCopy` → `setForeground:YES` → `updateSettings:withTransitionContext:`，
+   每 1s 重推；配合 `RBSAssertion`（reason 7 = BackgroundUI）与 `kill(pid, SIGCONT)`
+   防挂起。
+6. **不抢前台**：小窗挂着时 App 可不在前台；必须前台才能建场景的 App 走一次
+   `SBSLaunchApplicationWithIdentifier` 再 `_dismissSwitcherNoninteractivelyToAppLayout:` 回桌面。
+7. **防崩**：所有私有调用套 `respondsToSelector` + `@try`，符号改名只会让该能力降级并打日志。
 
 ## 已知限制
 
-- **私有 API 版本差异**：`SBApplicationSceneSpecification` / `uiPresentationManager` 的具体
-  字段在各系统版本可能不同。代码里已按「能设就设、设不上忽略」处理，并保留
-  `FBSApplicationSceneSpecification` 回退。若某版本完全建不出场景，先看日志再改
-  `SFSceneHost.m` 的 `buildScene:`，那是唯一需要动的 40 行。
-- **键盘输入**：小窗内的文本框不一定能唤出键盘（远程场景的输入上下文限制），聊天类 App
-  建议先在小窗里浏览、需要打字时点全屏按钮或回主 App。
-- **不适合小窗的 App**：相机、DRM 视频、`InCallService`、系统设置等会接管系统 UI 或自己
-  创建全屏场景，已加入黑名单或表现不佳。
-- **锁屏 / 控制中心**：小窗层级极高，可能盖住部分系统浮层；需要时把
-  `SFWindowLevelBase` 降到 1000000 以下。
-- **不处理状态保存**：注销后小窗全部关闭，不恢复。
+- 私有 API 随版本变动，个别 App（DRM 视频、`InCallService`、部分游戏）不跟随宿主。
+- 小窗画面是「缩放后的整屏渲染」，App 内部不重排，极小窗里字会偏小。
+- 不保存状态，respring 后小窗全部关闭。
+- 同一 App 开第二个小窗时共用同一场景，两个宿主视图镜像显示。
 
 ## 调试
 
@@ -126,14 +150,11 @@ make package install          # 自动 scp + dpkg -i + respring
 idevicesyslog | grep SplitFloat
 ```
 
-关键日志：
-
-- `SplitFloat 1.0.0 注入 SpringBoard` —— 注入成功
-- `唤出手势已挂到 ...` —— 手势就位
-- `场景已创建 ...` —— FBScene 建成功
-- `建场景失败: ...` —— 私有 API 不适配，按提示改 `buildScene:`
+- `注入 SpringBoard` — 注入成功
+- `找到 scene:` / `未找到 scene` — 场景定位结果
+- `宿主图层 N 个` — 图层挂载数量（0 说明该 App 还没开始渲染）
+- `保活/断言` — RBS 与前台态保活状态
 
 ## 合规
 
-插件仅用于在**你自己拥有并已越狱的设备**上做本地 UI 实验；不包含任何绕过授权、
-修改他人设备或分发受版权保护内容的能力。
+仅用于在你自己拥有并已越狱的设备上做本地 UI 实验，不含绕过授权或修改他人设备的能力。
