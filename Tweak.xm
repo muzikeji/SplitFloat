@@ -30,6 +30,6 @@
 
 %ctor {
     @autoreleasepool {
-        SFLog(@"SplitFloat 1.3.0 注入 SpringBoard");
+        SFLog(@"SplitFloat 1.4.0 注入 SpringBoard");
     }
 }

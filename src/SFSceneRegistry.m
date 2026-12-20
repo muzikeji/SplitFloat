@@ -251,6 +251,49 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
     }
 }
 
+// 一个 scene 的图层可能挂在不同位置，按命中顺序全试一遍。
+// iOS 16 上 layerManager 为 nil 的情况很常见，这时图层其实是空的，需要换路径。
++ (NSArray *)layersForScene:(id)scene {
+    if (!scene) return @[];
+
+    @try {
+        // 1. 公开属性 layerManager.layers
+        if ([scene respondsToSelector:@selector(layerManager)]) {
+            id manager = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(layerManager));
+            if ([manager respondsToSelector:@selector(layers)]) {
+                id layers = ((id (*)(id, SEL))objc_msgSend)(manager, @selector(layers));
+                if ([layers isKindOfClass:[NSArray class]] && [layers count] > 0) return layers;
+            }
+        }
+
+        // 2. 直接读 _layerManager ivar
+        id manager = SFGetIvar(scene, "_layerManager");
+        if (manager) {
+            for (NSString *sel in @[@"layers", @"_layers", @"allLayers"]) {
+                SEL selector = NSSelectorFromString(sel);
+                if (![manager respondsToSelector:selector]) continue;
+                id layers = ((id (*)(id, SEL))objc_msgSend)(manager, selector);
+                if ([layers isKindOfClass:[NSArray class]] && [layers count] > 0) return layers;
+            }
+        }
+
+        // 3. scene.uiPresentationManager 里的呈现图层
+        id presentation = SFGetIvar(scene, "_uiPresentationManager");
+        if (presentation) {
+            for (NSString *sel in @[@"layers", @"_layers"]) {
+                SEL selector = NSSelectorFromString(sel);
+                if (![presentation respondsToSelector:selector]) continue;
+                id layers = ((id (*)(id, SEL))objc_msgSend)(presentation, selector);
+                if ([layers isKindOfClass:[NSArray class]] && [layers count] > 0) return layers;
+            }
+        }
+    } @catch (NSException *e) {
+        SFLog(@"取图层异常: %@", e.reason);
+    }
+
+    return @[];
+}
+
 // App 进程是否在跑。只有跑着的 App 才有可宿主的 scene，
 // 没跑的不去拉起它（拉起会把用户当前界面顶掉）。
 + (BOOL)isRunning:(NSString *)bundleIdentifier {

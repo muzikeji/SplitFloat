@@ -21,6 +21,8 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 @property (nonatomic, strong) id container;
 @property (nonatomic) BOOL started;
 @property (nonatomic) NSUInteger lastLayerCount;
+@property (nonatomic) BOOL launchedByUs;
+@property (nonatomic) BOOL launchedToForeground;
 
 - (void)lookupAttempt:(NSUInteger)attempt completion:(SFSceneStartCompletion)completion;
 - (void)attachScene:(id)scene completion:(SFSceneStartCompletion)completion;
@@ -58,12 +60,13 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
     }
 
     if (![SFSceneRegistry isRunning:self.bundleIdentifier]) {
-        // 没在跑就别去拉起它，直接告诉用户怎么做
-        SFLog(@"%@ 未运行，跳过挂载", self.bundleIdentifier);
-        if (completion) {
-            completion(NO, @"这个 App 现在没在运行\n\n请先从桌面打开它一次，按 Home 回到桌面，再回来选它开小窗");
+        // 先挂起态拉起：这样不会把你的界面顶掉，能出场景就最理想
+        SFLog(@"%@ 未运行，先挂起态拉起", self.bundleIdentifier);
+        self.launchedByUs = YES;
+        if (![SFSceneRegistry launchInBackground:self.bundleIdentifier]) {
+            self.launchedToForeground = YES;
+            [SFSceneRegistry launchInForeground:self.bundleIdentifier];
         }
-        return;
     }
 
     [self lookupAttempt:0 completion:completion];
@@ -78,8 +81,19 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
         return;
     }
 
-    // 8 次 × 0.15s ≈ 1.2s，够覆盖「刚按 Home 场景还在收尾」的情况
-    if (attempt >= 8) {
+    // 已在跑的：8 × 0.15s ≈ 1.2s；刚拉起的：30 × 0.2s ≈ 6s（冷启动要等它起来）
+    NSUInteger limit = self.launchedToForeground ? 30 : (self.launchedByUs ? 12 : 8);
+    double interval = self.launchedByUs ? 0.2 : 0.15;
+    // 挂起态拉起拿不到场景，就退回前台拉一次（会短暂切到 App）
+    if (self.launchedByUs && !self.launchedToForeground && attempt >= 12) {
+        SFLog(@"%@ 挂起态拉不出场景，改为前台启动", self.bundleIdentifier);
+        self.launchedToForeground = YES;
+        [SFSceneRegistry launchInForeground:self.bundleIdentifier];
+        [self lookupAttempt:0 completion:completion];
+        return;
+    }
+
+    if (attempt >= limit) {
         SFLog(@"%@ 没有找到正在运行中的场景", self.bundleIdentifier);
         if (completion) {
             completion(NO, @"这个 App 现在没在运行\n\n请先从桌面打开它一次，按 Home 回到桌面后，再选它开小窗");
@@ -87,7 +101,7 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
         return;
     }
 
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(interval * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [self lookupAttempt:attempt + 1 completion:completion];
     });
@@ -151,6 +165,14 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 
     SFLog(@"%@ 场景已挂载，图层 %lu 个", self.bundleIdentifier, (unsigned long)self.lastLayerCount);
 
+    if (self.launchedToForeground) {
+        // 前台拉起时切到了 App，挂好后回桌面，小窗留在最上层
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [SFSceneRegistry goHomeIfPossible];
+        });
+    }
+
     if (completion) {
         completion(self.lastLayerCount > 0, self.lastLayerCount > 0
                    ? nil
@@ -162,20 +184,25 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 - (void)rebuildLayersIfNeeded {
     if (!self.started || !self.container || !self.scene) return;
     NSUInteger count = [self currentLayerCount];
+    // 已经是 0 就一直重试（App 刚启动时图层还没建出来）；有图层了只在数量变化时重建
     if (count == self.lastLayerCount && count > 0) return;
+
+    if (count == 0) {
+        // 兜底：让容器自己重建一次图层宿主
+        @try {
+            SEL rebuild = NSSelectorFromString(@"_rebuildLayersForReason:");
+            if ([self.container respondsToSelector:rebuild]) {
+                ((void (*)(id, SEL, id))objc_msgSend)(self.container, rebuild, @"SplitFloat");
+            }
+        } @catch (NSException *e) {
+            // 忽略
+        }
+    }
     [self rebuildLayers];
 }
 
 - (NSUInteger)currentLayerCount {
-    @try {
-        if (![self.scene respondsToSelector:@selector(layerManager)]) return 0;
-        id layerManager = ((id (*)(id, SEL))objc_msgSend)(self.scene, @selector(layerManager));
-        if (![layerManager respondsToSelector:@selector(layers)]) return 0;
-        NSArray *layers = ((id (*)(id, SEL))objc_msgSend)(layerManager, @selector(layers));
-        return [layers isKindOfClass:[NSArray class]] ? layers.count : 0;
-    } @catch (NSException *e) {
-        return 0;
-    }
+    return [SFSceneRegistry layersForScene:self.scene].count;
 }
 
 - (void)rebuildLayers {
@@ -190,11 +217,12 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 
     NSUInteger added = 0;
     @try {
-        if (![self.scene respondsToSelector:@selector(layerManager)]) return;
-        id layerManager = ((id (*)(id, SEL))objc_msgSend)(self.scene, @selector(layerManager));
-        if (![layerManager respondsToSelector:@selector(layers)]) return;
-        NSArray *layers = ((id (*)(id, SEL))objc_msgSend)(layerManager, @selector(layers));
-        if (![layers isKindOfClass:[NSArray class]]) return;
+        NSArray *layers = [SFSceneRegistry layersForScene:self.scene];
+        if (layers.count == 0) {
+            SFLog(@"%@ scene=%@ 暂时没有图层", self.bundleIdentifier,
+                  NSStringFromClass([self.scene class]));
+            return;
+        }
 
         BOOL externalEnabled = [SFPreferences boolForKey:@"SFEnableExternalLayerWindow" fallback:YES];
 
