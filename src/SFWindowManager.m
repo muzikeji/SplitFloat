@@ -78,6 +78,26 @@
         UIView *reference = SFFixedReferenceView();
         if (reference) [self attachSummonGestureToView:reference];
 
+        // 兜底巡检：把手没真的显示出来就重挂；端口稳定后自己停下
+        __block NSInteger checks = 0;
+        dispatch_source_t watchdog =
+            dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        dispatch_source_set_timer(watchdog, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+                                  2 * NSEC_PER_SEC, NSEC_PER_SEC);
+        dispatch_source_set_event_handler(watchdog, ^{
+            checks++;
+            SFEdgeHandleWindow *handle = [SFEdgeHandleWindow sharedHandle];
+            if (![handle isVisibleOnScreen]) {
+                SFFileLog(@"巡检：把手不在屏上，重新挂载（第 %ld 次）", (long)checks);
+                [handle ensureAttachedToScene];
+                [handle install];
+            } else if (checks >= 3) {
+                dispatch_source_cancel(watchdog);
+            }
+            if (checks >= 30) dispatch_source_cancel(watchdog);
+        });
+        dispatch_resume(watchdog);
+
         __weak typeof(self) weakSelf = self;
         [SFPreferences startObservingChanges:^{
             __strong typeof(weakSelf) self = weakSelf;

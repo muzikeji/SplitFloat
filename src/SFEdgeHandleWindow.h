@@ -7,6 +7,8 @@
 #import <UIKit/UIKit.h>
 
 @interface SFEdgeHandleWindow : UIWindow
+- (void)ensureAttachedToScene;
+- (BOOL)isVisibleOnScreen;
 
 + (instancetype)sharedHandle;
 - (void)install;

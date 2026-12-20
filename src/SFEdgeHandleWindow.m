@@ -89,9 +89,24 @@
     [self.rootViewController.view addGestureRecognizer:longPress];
 }
 
+- (void)ensureAttachedToScene {
+    if (self.windowScene) return;
+    UIWindowScene *scene = SFActiveWindowScene();
+    if (!scene) return;
+    self.windowScene = scene;
+    SFFileLog(@"把手已 attach 到场景 %@", NSStringFromClass([scene class]));
+}
+
+- (BOOL)isVisibleOnScreen {
+    return !self.hidden && self.alpha > 0.01 && self.windowScene != nil && self.superview != nil;
+}
+
 - (void)install {
+    [self ensureAttachedToScene];
     [self applyPreferences];
-    SFLog(@"侧边把手已就位");
+    self.hidden = NO;
+    SFFileLog(@"侧边把手已就位：scene=%@ hidden=%d alpha=%.2f",
+              self.windowScene ? @"有" : @"无", self.hidden, self.alpha);
 }
 
 - (void)applyPreferences {

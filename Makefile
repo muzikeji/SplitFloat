@@ -40,11 +40,6 @@ SplitFloat_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore
 # 这样不依赖私有 .tbd，也不会因为 SDK 版本缺 framework 而链接失败
 SplitFloat_LDFLAGS = -undefined dynamic_lookup
 
-# roothide 下用 libroothide 的 jbroot() 定位设置文件，保证 Settings 面板与 SpringBoard 读写同一份
-ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
-SplitFloat_LIBRARIES += roothide
-SplitFloat_CFLAGS += -DROOTHIDE_BUILD
-endif
 
 SUBPROJECTS += prefs
 

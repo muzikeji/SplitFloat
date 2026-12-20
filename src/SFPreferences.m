@@ -2,6 +2,56 @@
 #import "SFConfig.h"
 #import <notify.h>
 #import "SFSettingsFile.h"
+#import <dirent.h>
+
+NSArray<NSString *> *SFAllSettingsPaths(void) {
+    NSMutableArray *paths = [NSMutableArray array];
+    [paths addObject:SF_SETTINGS_RELATIVE];
+
+    NSArray *roots = @[@"/var/containers/Bundle/Application", @"/var/jb"];
+    for (NSString *root in roots) {
+        DIR *dir = opendir(root.UTF8String);
+        if (!dir) continue;
+        struct dirent *entry;
+        while ((entry = readdir(dir)) != NULL) {
+            NSString *name = [NSString stringWithUTF8String:entry->d_name];
+            if (![name hasPrefix:@".jbroot"]) continue;
+            NSString *candidate = [[root stringByAppendingPathComponent:name]
+                                   stringByAppendingString:SF_SETTINGS_RELATIVE];
+            if (![paths containsObject:candidate]) [paths addObject:candidate];
+        }
+        closedir(dir);
+    }
+    return paths;
+}
+
+NSString *SFResolvedSettingsPath(void) {
+    NSString *best = nil;
+    NSTimeInterval bestStamp = -1;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *path in SFAllSettingsPaths()) {
+        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:NULL];
+        if (!attrs) continue;
+        NSTimeInterval stamp = [[attrs fileModificationDate] timeIntervalSince1970];
+        if (stamp > bestStamp) {
+            bestStamp = stamp;
+            best = path;
+        }
+    }
+    return best ?: SF_SETTINGS_RELATIVE;
+}
+
+void SFWriteSettingsToAllPaths(NSDictionary *settings) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray *targets = [SFAllSettingsPaths() mutableCopy];
+    for (NSString *path in targets) {
+        NSString *dir = [path stringByDeletingLastPathComponent];
+        if (![fm fileExistsAtPath:dir]) {
+            if (![dir containsString:@".jbroot"]) continue;   // 普通路径的目录一定存在
+        }
+        [settings writeToFile:path atomically:YES];
+    }
+}
 
 NSString *const SFPreferencesDomain = @"com.muzikeji.splitfloat";
 NSString *const SFPreferencesChangedNotification = @"com.muzikeji.splitfloat.prefschanged";
@@ -16,7 +66,7 @@ NSString *const SFPreferencesChangedNotification = @"com.muzikeji.splitfloat.pre
 + (NSMutableDictionary *)settingsDictionary {
     static NSMutableDictionary *cache = nil;
     static NSTimeInterval cacheStamp = 0;
-    NSString *path = SF_SETTINGS_FILE;
+    NSString *path = SFResolvedSettingsPath();
     NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL];
     NSTimeInterval stamp = attrs ? [[attrs fileModificationDate] timeIntervalSince1970] : 0;
     if (cache && stamp == cacheStamp) return cache;
@@ -28,7 +78,7 @@ NSString *const SFPreferencesChangedNotification = @"com.muzikeji.splitfloat.pre
 }
 
 + (void)flushSettings:(NSDictionary *)settings {
-    NSString *path = SF_SETTINGS_FILE;
+    NSString *path = SFResolvedSettingsPath();
     [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent]
                               withIntermediateDirectories:YES
                                                attributes:nil

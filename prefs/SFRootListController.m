@@ -11,20 +11,35 @@
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 @end
 
-static NSString *const kSFVersion = @"1.8.0";
+static NSString *const kSFVersion = @"1.9.0";
+
+static NSString *SFPrimaryPath(void) {
+#ifdef ROOTHIDE_BUILD
+    return jbroot(SF_SETTINGS_RELATIVE);
+#else
+    return SF_SETTINGS_RELATIVE;
+#endif
+}
 
 static NSMutableDictionary *SFLoad(void) {
-    NSDictionary *disk = [NSDictionary dictionaryWithContentsOfFile:SF_SETTINGS_FILE];
-    return disk ? [disk mutableCopy] : [NSMutableDictionary dictionary];
+    NSMutableDictionary *merged = [NSMutableDictionary dictionary];
+    for (NSString *path in @[SFPrimaryPath(), SF_SETTINGS_RELATIVE]) {
+        NSDictionary *disk = [NSDictionary dictionaryWithContentsOfFile:path];
+        if (disk) [merged addEntriesFromDictionary:disk];
+    }
+    return merged;
 }
 
 static void SFSave(NSDictionary *settings) {
-    NSString *path = SF_SETTINGS_FILE;
-    [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent]
-                              withIntermediateDirectories:YES
-                                               attributes:nil
-                                                    error:NULL];
-    [settings writeToFile:path atomically:YES];
+    // 同时写 jbroot 展开路径和普通路径：插件端会自己挑能看到的那份
+    for (NSString *path in @[SFPrimaryPath(), SF_SETTINGS_RELATIVE]) {
+        NSString *dir = [path stringByDeletingLastPathComponent];
+        [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                                  withIntermediateDirectories:YES
+                                                   attributes:nil
+                                                        error:NULL];
+        [settings writeToFile:path atomically:YES];
+    }
     notify_post(SF_SETTINGS_NOTIFY);
 }
 
@@ -183,7 +198,9 @@ static void SFRespring(void) {
 }
 
 - (void)resetSettings {
-    [[NSFileManager defaultManager] removeItemAtPath:SF_SETTINGS_FILE error:NULL];
+    for (NSString *path in @[SFPrimaryPath(), SF_SETTINGS_RELATIVE]) {
+        [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+    }
     notify_post(SF_SETTINGS_NOTIFY);
     _specifiers = nil;
     [self reloadSpecifiers];
