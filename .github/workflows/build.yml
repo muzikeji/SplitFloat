@@ -9,44 +9,50 @@ on:
 
 jobs:
   build:
-    name: Theos build (roothide)
-    runs-on: macos-14
-    timeout-minutes: 30
+    name: Theos build
+    runs-on: macos-15
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: true
 
-      - name: Install toolchain
+      - name: Cache key
         run: |
-          brew install ldid xz || true
-          ldid -v || true
+          echo upstream_heads=`git ls-remote https://github.com/roothide/theos | head -n 1 | cut -f 1`-`git ls-remote https://github.com/theos/sdks | head -n 1 | cut -f 1` >> $GITHUB_ENV
 
-      - name: Set up Theos
+      - name: Restore Theos
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/theos
+          key: ${{ runner.os }}-${{ env.upstream_heads }}
+
+      - name: Prepare Theos
+        uses: Sini921/theos-action@main
+
+      - name: Setup GNU Make
         run: |
-          git clone --recursive --depth 1 https://github.com/theos/theos.git "$RUNNER_TEMP/theos"
-          echo "THEOS=$RUNNER_TEMP/theos" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/theos/bin" >> "$GITHUB_PATH"
-          echo "--- package schemes ---"
-          ls "$RUNNER_TEMP/theos/makefiles/package/" || true
-          echo "--- iphoneos sdk ---"
-          xcrun --sdk iphoneos --show-sdk-path
+          brew install make ldid xz || true
+          echo "$(brew --prefix)/opt/make/libexec/gnubin" >> $GITHUB_PATH
 
-      - name: Build deb
+      - name: Build roothide package
         run: |
-          make clean || true
-          make package FINALPACKAGE=1
+          make clean
+          make package THEOS_PACKAGE_SCHEME=roothide FINALPACKAGE=1 -j$(sysctl -n hw.ncpu)
+          mv packages/*.deb "packages/SplitFloat-roothide-${GITHUB_SHA::7}.deb"
 
-      - name: Inspect deb
+      - name: Inspect
         run: |
           ls -lh packages
-          ar t packages/*.deb || true
+          shasum -a 256 packages/*.deb
 
-      - name: Upload artifact
+      - name: Upload deb
         uses: actions/upload-artifact@v4
         with:
           name: SplitFloat-deb
-          path: packages/*.deb
+          path: ${{ github.workspace }}/packages/*.deb
           if-no-files-found: error
 
   release:
