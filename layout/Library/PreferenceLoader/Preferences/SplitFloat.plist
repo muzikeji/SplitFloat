@@ -2,7 +2,7 @@
 	entry = {
 		bundle = SplitFloatPrefs;
 		cell = PSLinkCell;
-		detail = SFRootListController;
+		detail = PSListController;
 		label = SplitFloat;
 	};
 }

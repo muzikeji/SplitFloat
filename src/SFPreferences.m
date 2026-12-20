@@ -56,6 +56,7 @@ NSString *const SFPreferencesChangedNotification = @"com.muzikeji.splitfloat.pre
                              (__bridge CFNumberRef)@(value),
                              (__bridge CFStringRef)SFPreferencesDomain);
     CFPreferencesAppSynchronize((__bridge CFStringRef)SFPreferencesDomain);
+    notify_post(SFPreferencesChangedNotification.UTF8String);
 }
 
 + (void)removeValueForKey:(NSString *)key {
@@ -76,6 +77,29 @@ NSString *const SFPreferencesChangedNotification = @"com.muzikeji.splitfloat.pre
         SFLog(@"设置已更新，重新读取");
         if (handler) handler();
     });
+
+    // 设置 App 里改的键不会发我们的通知，这里轮询一次快照做兜底
+    __block NSString *lastSnapshot = nil;
+    dispatch_source_t timer =
+        dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+                              2 * NSEC_PER_SEC, NSEC_PER_SEC / 2);
+    dispatch_source_set_event_handler(timer, ^{
+        CFPreferencesAppSynchronize((__bridge CFStringRef)SFPreferencesDomain);
+        NSMutableString *snapshot = [NSMutableString string];
+        for (NSString *key in @[@"SFEnableEdgeHandle", @"SFEdgeHandleAlpha", @"SFEnableSummonGesture",
+                                @"SFSummonTouchCount", @"SFWindowWidthRatio", @"SFWindowHeightRatio",
+                                @"SFEnableExternalLayerWindow", @"SFHighWindowLevel", @"SFKillAppOnClose"]) {
+            id value = [self valueForKey:key];
+            [snapshot appendFormat:@"%@=%@;", key, value ?: @"nil"];
+        }
+        if (lastSnapshot && ![lastSnapshot isEqualToString:snapshot]) {
+            SFLog(@"检测到外部设置变更");
+            if (handler) handler();
+        }
+        lastSnapshot = [snapshot copy];
+    });
+    dispatch_resume(timer);
 }
 
 @end
