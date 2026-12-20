@@ -2,10 +2,20 @@
 #import <Foundation/Foundation.h>
 
 #import "SFWindowManager.h"
+#import "SFSceneRegistry.h"
 #import "SFConfig.h"
 
 // Logos 需要知道父类，否则 self 是个前向类，拿不到 .view
 @interface SBHomeScreenViewController : UIViewController
+@end
+
+// 只在运行时存在的私有类，声明方法签名给 Logos 用
+@interface FBScene : NSObject
+- (void)updateSettings:(id)settings withTransitionContext:(id)context completion:(id)completion;
+@end
+
+@interface UIMutableApplicationSceneSettings : NSObject
+- (void)setDeactivationReasons:(unsigned long long)reasons;
 @end
 
 // SpringBoard 主进程起来后初始化插件（越狱环境下 SpringBoard 的 delegate 就是 SpringBoard 类）
@@ -28,8 +38,48 @@
 
 %end
 
+// ============================================================
+// 核心：让「被托管」的 App 场景一直保持前台态，不被系统去激活。
+// 少了这两个 hook，App 一退到后台，系统就把它的渲染图层拆掉，
+// 小窗拿到的场景里图层数是 0，只能看到黑屏。
+// ============================================================
+
+%hook FBScene
+
+- (void)updateSettings:(id)settings withTransitionContext:(id)context completion:(id)completion {
+    if (settings && [SFSceneRegistry shouldKeepSceneForeground:self]) {
+        @try {
+            id mutableSettings = [settings mutableCopy];
+            if ([mutableSettings respondsToSelector:@selector(setForeground:)]) {
+                ((void (*)(id, SEL, BOOL))objc_msgSend)(mutableSettings, @selector(setForeground:), YES);
+                %orig(mutableSettings, context, completion);
+                return;
+            }
+        } @catch (NSException *e) {
+            SFLog(@"强制前台态异常: %@", e.reason);
+        }
+    }
+    %orig;
+}
+
+%end
+
+%hook UIMutableApplicationSceneSettings
+
+- (void)setDeactivationReasons:(unsigned long long)reasons {
+    if (reasons != 0 && [SFSceneRegistry shouldBlockDeactivationForSettings:self]) {
+        // 拦截去激活原因，场景就不会被拆掉
+        %orig(0ULL);
+        return;
+    }
+    %orig;
+}
+
+%end
+
 %ctor {
     @autoreleasepool {
-        SFLog(@"SplitFloat 1.5.0 注入 SpringBoard");
+        [SFSceneRegistry markHooksInstalled];
+        SFLog(@"SplitFloat 1.6.0 注入 SpringBoard（场景保活已启用）");
     }
 }

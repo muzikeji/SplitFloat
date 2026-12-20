@@ -9,6 +9,15 @@ static NSMutableDictionary<NSString *, id> *SFAssertions(void) {
     return dict;
 }
 
+static NSMutableSet<NSString *> *SFManagedIDs(void) {
+    static NSMutableSet *set;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ set = [NSMutableSet set]; });
+    return set;
+}
+
+static BOOL SFHooksInstalledFlag = NO;
+
 static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(void) {
     static NSMutableDictionary *dict;
     static dispatch_once_t once;
@@ -249,6 +258,90 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
     } @catch (NSException *e) {
         SFLog(@"前台启动异常: %@", e.reason);
     }
+}
+
+#pragma mark - 保活管理
+
++ (void)beginManagingBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return;
+    [SFManagedIDs() addObject:bundleIdentifier];
+    SFLog(@"开始保活 %@（共 %lu 个）", bundleIdentifier, (unsigned long)SFManagedIDs().count);
+    [self startKeepAliveForBundleIdentifier:bundleIdentifier];
+    [self acquireProcessAssertionForBundleIdentifier:bundleIdentifier];
+
+    // 立即把场景推回前台态，触发它重新建立渲染图层
+    id scene = [self sceneForBundleIdentifier:bundleIdentifier];
+    if (scene) [self setScene:scene foreground:YES];
+}
+
++ (void)endManagingBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return;
+    [SFManagedIDs() removeObject:bundleIdentifier];
+    [self stopKeepAliveForBundleIdentifier:bundleIdentifier];
+    [self releaseProcessAssertionForBundleIdentifier:bundleIdentifier];
+    SFLog(@"结束保活 %@", bundleIdentifier);
+}
+
++ (NSArray<NSString *> *)managedBundleIdentifiers {
+    return SFManagedIDs().allObjects;
+}
+
++ (NSString *)identifierForScene:(id)scene {
+    if (!scene) return nil;
+    @try {
+        id identifier = SFGetIvar(scene, "_identifier");
+        if ([identifier isKindOfClass:[NSString class]] && [identifier length]) return identifier;
+        if ([scene respondsToSelector:@selector(identifier)]) {
+            id value = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(identifier));
+            if ([value isKindOfClass:[NSString class]]) return value;
+        }
+    } @catch (NSException *e) {
+        // 忽略
+    }
+    return nil;
+}
+
++ (BOOL)shouldKeepSceneForeground:(id)scene {
+    NSString *identifier = [self identifierForScene:scene];
+    if (identifier.length == 0) return NO;
+    for (NSString *bundleIdentifier in SFManagedIDs()) {
+        if ([identifier containsString:bundleIdentifier]) return YES;
+    }
+    return NO;
+}
+
++ (BOOL)shouldBlockDeactivationForSettings:(id)settings {
+    if (SFManagedIDs().count == 0) return NO;
+
+    NSString *identifier = nil;
+    @try {
+        for (NSString *name in @[@"_identifier", @"_sceneIdentifier", @"_bundleIdentifier"]) {
+            id value = SFGetIvar(settings, [name UTF8String]);
+            if ([value isKindOfClass:[NSString class]] && [value length]) {
+                identifier = value;
+                break;
+            }
+        }
+    } @catch (NSException *e) {
+        // 忽略
+    }
+
+    if (identifier.length == 0) {
+        // 拿不到标识时按上游做法保守拦截，否则保活会失效
+        return YES;
+    }
+    for (NSString *bundleIdentifier in SFManagedIDs()) {
+        if ([identifier containsString:bundleIdentifier]) return YES;
+    }
+    return NO;
+}
+
++ (void)markHooksInstalled {
+    SFHooksInstalledFlag = YES;
+}
+
++ (BOOL)hooksInstalled {
+    return SFHooksInstalledFlag;
 }
 
 // 一个 scene 的图层可能挂在不同位置，按命中顺序全试一遍。

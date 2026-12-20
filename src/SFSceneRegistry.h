@@ -11,6 +11,7 @@
 
 @interface SFSceneRegistry : NSObject
 
++ (id)sceneManager;
 + (id)sceneForBundleIdentifier:(NSString *)bundleIdentifier;
 + (BOOL)hasSceneForBundleIdentifier:(NSString *)bundleIdentifier;
 + (BOOL)isRunning:(NSString *)bundleIdentifier;
@@ -28,6 +29,17 @@
 
 + (void)acquireProcessAssertionForBundleIdentifier:(NSString *)bundleIdentifier;
 + (void)releaseProcessAssertionForBundleIdentifier:(NSString *)bundleIdentifier;
+
+// 「保活管理」：登记后该 App 的场景不会被系统去激活（这是后台 App 还能出画面的关键）
++ (void)beginManagingBundleIdentifier:(NSString *)bundleIdentifier;
++ (void)endManagingBundleIdentifier:(NSString *)bundleIdentifier;
++ (NSArray<NSString *> *)managedBundleIdentifiers;
++ (BOOL)shouldKeepSceneForeground:(id)scene;
++ (BOOL)shouldBlockDeactivationForSettings:(id)settings;
++ (NSString *)identifierForScene:(id)scene;
+
++ (void)markHooksInstalled;
++ (BOOL)hooksInstalled;
 
 + (void)goHomeIfPossible;
 + (void)terminateBundleIdentifier:(NSString *)bundleIdentifier;

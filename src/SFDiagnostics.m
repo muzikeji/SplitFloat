@@ -65,6 +65,9 @@ void SFDiagAddLine(NSString *line) {
 
     NSMutableArray<NSString *> *out = [NSMutableArray array];
     [out addObject:[NSString stringWithFormat:@"目标 App: %@", bundleIdentifier]];
+    [out addObject:[NSString stringWithFormat:@"保活 hook: %@", [SFSceneRegistry hooksInstalled] ? @"已装" : @"未装"]];
+    [out addObject:[NSString stringWithFormat:@"在保活的 App: %@",
+                    [[SFSceneRegistry managedBundleIdentifiers] componentsJoinedByString:@", "]]];
     [out addObject:[NSString stringWithFormat:@"进程在跑: %@", [SFSceneRegistry isRunning:bundleIdentifier] ? @"是" : @"否"]];
     [out addObject:[NSString stringWithFormat:@"pid: %d", [SFSceneRegistry pidForBundleIdentifier:bundleIdentifier]]];
 

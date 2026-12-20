@@ -59,6 +59,9 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
         return;
     }
 
+    // 先登记保活：场景一旦被系统去激活，图层就被拆了，再挂也是空的
+    [SFSceneRegistry beginManagingBundleIdentifier:self.bundleIdentifier];
+
     if (![SFSceneRegistry isRunning:self.bundleIdentifier]) {
         // 先挂起态拉起：这样不会把你的界面顶掉，能出场景就最理想
         SFLog(@"%@ 未运行，先挂起态拉起", self.bundleIdentifier);
@@ -151,8 +154,6 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 
     // 场景推进到前台态，App 才会继续渲染
     [SFSceneRegistry setScene:scene foreground:YES];
-    [SFSceneRegistry startKeepAliveForBundleIdentifier:self.bundleIdentifier];
-    [SFSceneRegistry acquireProcessAssertionForBundleIdentifier:self.bundleIdentifier];
 
     // 图层是陆续建出来的，补几次同步就够，不做长期轮询（轮询会把 SpringBoard 拖慢）
     NSArray<NSNumber *> *delays = @[@0.25, @0.6, @1.2, @2.4];
@@ -261,8 +262,7 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 - (void)stop {
     self.started = NO;
 
-    [SFSceneRegistry stopKeepAliveForBundleIdentifier:self.bundleIdentifier];
-    [SFSceneRegistry releaseProcessAssertionForBundleIdentifier:self.bundleIdentifier];
+    [SFSceneRegistry endManagingBundleIdentifier:self.bundleIdentifier];
     [[SFExternalLayerWindow sharedInstance] removeAllForOwner:self.bundleIdentifier];
 
     // 容器必须先 invalidate 再摘掉，直接释放会挂在图层管理器里（这是 safe mode 的常见来源）
