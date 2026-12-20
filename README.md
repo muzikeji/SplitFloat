@@ -22,6 +22,24 @@ iOS 15～17（Dopamine / roothide，实测目标 iOS 16.x、17.x）的**悬浮�
 
 ## 版本变更
 
+**1.6.0 —— 补上最关键的一环：场景保活（参考 34306/MilkyWayReborn）**
+
+之前所有失败的共同根因：App 退到后台，系统会把它的场景「去激活」，渲染图层被拆掉，
+于是小窗拿到的场景里图层数是 0 —— 黑屏。上游的做法是直接拦住这个去激活：
+
+- `%hook FBScene -updateSettings:withTransitionContext:completion:`：对被托管的场景
+  一律强制 `foreground = YES`。
+- `%hook UIMutableApplicationSceneSettings -setDeactivationReasons:`：对被托管的场景
+  把去激活原因改成 `0`，场景就一直保持活跃、图层不掉。
+- 打开小窗前先登记保活（keep-alive 定时器 + RBS 进程断言 + SIGCONT），
+  关窗再解除。
+
+**1.5.0 —— 内置自检页**
+
+选择器底部新增「设置 / 自检」；自检页直接显示：场景是否找到、`isActive`、
+`settings.isForeground`、`layerManager`、`layers` 数量、保活 hook 是否装上、最近日志。
+手机上截图即可定位问题，不用连电脑。
+
 **1.4.0 —— 点 App 就直接开窗（没运行会自动拉起）**
 
 - 选择器里点任意 App 就开小窗：已在运行直接挂图层；没运行会**自动拉起**，
@@ -70,6 +88,9 @@ SplitFloat/
 ├── prefs/                    # 设置面板 bundle（SplitFloatPrefs）
 │   ├── SFRootListController.h/.m
 │   └── Resources/Root.plist
+├── src/SFSettingsViewController.h/.m     # 插件内置设置面板
+├── src/SFDiagnostics.h/.m                # 自检数据
+├── src/SFDiagnosticsViewController.h/.m  # 自检页
 └── src/
     ├── SFConfig.h            # 默认参数、窗口层级、手势常量
     ├── SFPreferences.h/.m    # CFPreferences 读写 + 变更通知
