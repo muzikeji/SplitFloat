@@ -106,6 +106,11 @@
     [self ensureAttachedToScene];
     [self applyPreferences];
     self.hidden = NO;
+    if (!self.windowScene) {
+        // 拿不到 windowScene 的老式窗口也能显示，只要在窗口层级里
+        self.windowLevel = SFWindowLevelHandle;
+        self.backgroundColor = [UIColor clearColor];
+    }
     SFFileLog(@"侧边把手已就位：scene=%@ hidden=%d alpha=%.2f",
               self.windowScene ? @"有" : @"无", self.hidden, self.alpha);
 }

@@ -1,10 +1,20 @@
 #!/bin/sh
-set -e
-# 安装后把偏好重置为默认值：确保右缘把手处于开启状态，
-# 避免「把手关了、手势又没生效」导致插件完全无法唤出。
+# 安装后：重置一次设置（避免继承「把手关掉 + 手势失效」的死锁状态），
+# 并写一份安装诊断，便于定位「插件根本没加载」这类问题。
+P=/var/mobile/Library/Caches/SplitFloat.install
+{
+  echo "SplitFloat install report"
+  echo "date: $(date)"
+  echo "pwd: $(pwd)"
+  echo "jailbreak root check:"
+  ls -d /var/jb 2>/dev/null || echo "  /var/jb 不存在"
+  ls -d /var/containers/Bundle/Application/.jbroot-* 2>/dev/null | head -3 || true
+  echo "installed files:"
+  dpkg -L com.muzikeji.splitfloat 2>/dev/null || echo "  dpkg -L 不可用"
+} > "$P" 2>&1
+
 rm -f /var/mobile/Library/Preferences/com.muzikeji.splitfloat.prefs.plist
 mkdir -p /var/mobile/Library/Caches
-echo "SplitFloat: 偏好已重置，右缘把手已恢复" > /var/mobile/Library/Caches/SplitFloat.install
-killall -9 cfprefsd 2>/dev/null || true
 killall -9 Preferences 2>/dev/null || true
+killall -9 cfprefsd 2>/dev/null || true
 exit 0

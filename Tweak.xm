@@ -5,6 +5,7 @@
 #import "SFSceneRegistry.h"
 #import "SFConfig.h"
 #import "SFDiagnostics.h"
+#import "SFPreferences.h"
 
 // Logos 需要知道父类，否则 self 是个前向类，拿不到 .view
 @interface SBHomeScreenViewController : UIViewController
@@ -37,6 +38,8 @@
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     [[SFWindowManager sharedInstance] attachSummonGestureToView:self.view];
+    // 桌面每次出现都确认一次把手：启动早期拿不到场景时这里能补上
+    [[SFWindowManager sharedInstance] ensureHandleVisible];
 }
 
 %end
@@ -50,6 +53,10 @@
 %hook FBScene
 
 - (void)updateSettings:(id)settings withTransitionContext:(id)context completion:(id)completion {
+    if (![SFPreferences boolForKey:@"SFEnableKeepAlive" fallback:NO]) {
+        %orig;
+        return;
+    }
     if (settings && [SFSceneRegistry shouldKeepSceneForeground:self]) {
         @try {
             id mutableSettings = [settings mutableCopy];
@@ -71,6 +78,10 @@
 
 - (void)setDeactivationReasons:(unsigned long long)reasons {
     @try {
+        if (![SFPreferences boolForKey:@"SFEnableKeepAlive" fallback:NO]) {
+            %orig;
+            return;
+        }
         if (reasons != 0 && [SFSceneRegistry shouldBlockDeactivationForSettings:self]) {
             // 拦截去激活原因，场景就不会被拆掉
             %orig(0ULL);

@@ -17,6 +17,7 @@
 - (void)presentDiagnostics;
 // 全局触摸事件（由 Tweak 挂在 UIApplication sendEvent: 上）
 - (void)handleGlobalEvent:(UIEvent *)event;
+- (void)ensureHandleVisible;
 
 - (void)openAppInfo:(SFAppInfo *)info;
 - (void)closeFloatingWindowForBundleIdentifier:(NSString *)bundleIdentifier;

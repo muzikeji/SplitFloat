@@ -11,7 +11,7 @@
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 @end
 
-static NSString *const kSFVersion = @"1.9.0";
+static NSString *const kSFVersion = @"2.0.0";
 
 static NSString *SFPrimaryPath(void) {
 #ifdef ROOTHIDE_BUILD
@@ -186,6 +186,9 @@ static void SFRespring(void) {
         [specs addObject:[self switchRow:@"键盘 / 相机独立图层" key:@"SFEnableExternalLayerWindow" fallback:YES]];
         [specs addObject:[self switchRow:@"小窗压过系统弹窗" key:@"SFHighWindowLevel" fallback:YES]];
         [specs addObject:[self switchRow:@"关闭小窗时结束 App" key:@"SFKillAppOnClose" fallback:NO]];
+        [specs addObject:[self group:@"实验"
+                              footer:@"后台渲染：拦截系统的场景去激活，让小窗里的 App 真正出画面。默认关闭，开启后如果 SpringBoard 变得不稳定就先关掉它。"]];
+        [specs addObject:[self switchRow:@"后台渲染（场景保活）" key:@"SFEnableKeepAlive" fallback:NO]];
 
         [specs addObject:[self group:@"维护"
                               footer:[NSString stringWithFormat:@"SplitFloat %@ · 设置写在同一份 plist，插件实时读取\n日志：/var/mobile/Library/Caches/SplitFloat.log", kSFVersion]]];

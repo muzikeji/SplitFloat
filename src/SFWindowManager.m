@@ -110,6 +110,14 @@
     });
 }
 
+- (void)ensureHandleVisible {
+    SFEdgeHandleWindow *handle = [SFEdgeHandleWindow sharedHandle];
+    if ([handle isVisibleOnScreen]) return;
+    [handle ensureAttachedToScene];
+    [handle install];
+    SFFileLog(@"ensureHandleVisible 补挂把手");
+}
+
 - (void)attachSummonGestureToView:(UIView *)view {
     if (!view) return;
     if (![SFPreferences boolForKey:@"SFEnableSummonGesture" fallback:YES]) return;
