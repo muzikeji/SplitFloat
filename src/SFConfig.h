@@ -17,6 +17,8 @@
 static const UIWindowLevel SFWindowLevelBase   = 9000000.0;
 static const UIWindowLevel SFWindowLevelPicker = 9100000.0;
 static const UIWindowLevel SFWindowLevelHandle = 9050000.0;
+// 键盘 / 相机预览这类外部图层，必须压在悬浮窗之上
+static const UIWindowLevel SFWindowLevelExternalLayer = 9200000.0;
 
 // MARK: - 小窗默认几何
 static const CGFloat SFWindowWidthRatio  = 0.62;   // 相对屏幕宽度

@@ -1,56 +1,39 @@
 #import "SFSceneHost.h"
+#import "SFSceneRegistry.h"
+#import "SFExternalLayerWindow.h"
 #import "SFPrivateAPI.h"
+#import "SFUtil.h"
+#import "SFPreferences.h"
 #import "SFConfig.h"
 
-#pragma mark - 私有 API 安全调用小工具
-
-static BOOL SFHas(id obj, NSString *selectorName) {
-    return obj && [obj respondsToSelector:NSSelectorFromString(selectorName)];
-}
-
-// 只在对象真的实现了这个 setter 时才调用，避免 unrecognized selector
-static void SFSetObject(id obj, NSString *selectorName, id value) {
-    if (!value || !SFHas(obj, selectorName)) return;
-    ((void (*)(id, SEL, id))objc_msgSend)(obj, NSSelectorFromString(selectorName), value);
-}
-
-// setter 不存在时再试一次 KVC（有些版本只有 ivar + KVC）
-static void SFSetObjectOrKVC(id obj, NSString *selectorName, NSString *key, id value) {
-    if (!value) return;
-    if (SFHas(obj, selectorName)) {
-        ((void (*)(id, SEL, id))objc_msgSend)(obj, NSSelectorFromString(selectorName), value);
-        return;
+static NSString *SFLayerKey(id layer) {
+    if (!layer) return nil;
+    for (NSString *selectorName in @[@"identifier", @"layerIdentifier", @"sceneLayerIdentifier"]) {
+        SEL selector = NSSelectorFromString(selectorName);
+        if (![layer respondsToSelector:selector]) continue;
+        id value = ((id (*)(id, SEL))objc_msgSend)(layer, selector);
+        if (value) return [value description];
     }
-    @try {
-        [obj setValue:value forKey:key];
-    } @catch (NSException *e) {
-        // 版本差异，忽略
-    }
+    return [NSString stringWithFormat:@"%p", layer];
 }
 
-static void SFSetCGRect(id obj, CGRect rect) {
-    if (!SFHas(obj, @"setFrame:")) return;
-    ((void (*)(id, SEL, CGRect))objc_msgSend)(obj, NSSelectorFromString(@"setFrame:"), rect);
+static BOOL SFIsExternalLayerHostView(UIView *view) {
+    if (!view) return NO;
+    NSString *className = NSStringFromClass([view class]);
+    return [className containsString:@"External"] ||
+           [className containsString:@"Keyboard"] ||
+           [className containsString:@"Camera"];
 }
-
-static void SFSetInteger(id obj, NSString *selectorName, long value) {
-    if (!SFHas(obj, selectorName)) return;
-    ((void (*)(id, SEL, long))objc_msgSend)(obj, NSSelectorFromString(selectorName), value);
-}
-
-static id SFCall0(id obj, NSString *selectorName) {
-    if (!SFHas(obj, selectorName)) return nil;
-    return ((id (*)(id, SEL))objc_msgSend)(obj, NSSelectorFromString(selectorName));
-}
-
-#pragma mark - SFSceneHost
 
 @interface SFSceneHost ()
 @property (nonatomic, copy, readwrite) NSString *bundleIdentifier;
-@property (nonatomic, strong, readwrite) UIView *presentationView;
-@property (nonatomic, strong) id scene;
-@property (nonatomic, strong) id presenter;
-@property (nonatomic) CGRect currentFrame;
+@property (nonatomic, strong, readwrite) UIView *contentView;
+@property (nonatomic, strong, readwrite) id scene;
+@property (nonatomic, strong) id container;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, UIView *> *layerViews;
+@property (nonatomic) dispatch_source_t refreshTimer;
+@property (nonatomic) BOOL started;
+@property (nonatomic) BOOL openedFromForeground;
 @end
 
 @implementation SFSceneHost
@@ -59,286 +42,245 @@ static id SFCall0(id obj, NSString *selectorName) {
     self = [super init];
     if (self) {
         _bundleIdentifier = [bundleIdentifier copy];
-        _currentFrame = CGRectZero;
+        _layerViews = [NSMutableDictionary dictionary];
     }
     return self;
 }
 
-#pragma mark 启动流程
+- (BOOL)running {
+    return _started && self.container != nil;
+}
 
-- (void)startWithFrame:(CGRect)frame completion:(SFSceneStartCompletion)completion {
-    self.currentFrame = frame;
-    SFSceneStartCompletion done = ^(BOOL ok, NSString *message) {
-        if (completion) completion(ok, message);
-    };
+#pragma mark - 启动
+
+- (void)startWithCompletion:(SFSceneStartCompletion)completion {
+    if (self.started) {
+        if (completion) completion(self.running, self.running ? nil : @"场景未就绪");
+        return;
+    }
+    self.started = YES;
 
     if (self.bundleIdentifier.length == 0) {
-        done(NO, @"没有指定 App");
+        if (completion) completion(NO, @"没有指定 App");
         return;
     }
 
-    // 1. 冷启动：以挂起态拉起进程，避免把用户当前的 App 顶掉
-    [self warmLaunch];
-
-    // 2. 轮询等进程就绪，再建场景
-    [self waitForAppReadyAttempt:0 completion:done];
+    // 已经在跑就直接挂；没跑先挂起态拉起，拿不到 scene 再前台拉一次
+    [SFSceneRegistry launchInBackground:self.bundleIdentifier];
+    [self pollSceneAttempt:0 foregroundFallbackTried:NO completion:completion];
 }
 
-- (void)warmLaunch {
-    Class ctrlCls = NSClassFromString(@"SBApplicationController");
-    id app = nil;
+- (void)pollSceneAttempt:(NSUInteger)attempt
+ foregroundFallbackTried:(BOOL)foregroundTried
+              completion:(SFSceneStartCompletion)completion {
+    id scene = [SFSceneRegistry sceneForBundleIdentifier:self.bundleIdentifier];
+    if (scene) {
+        [self attachScene:scene completion:completion];
+        return;
+    }
+
+    const NSUInteger backgroundAttempts = 6;    // ~1.2s
+    const NSUInteger foregroundAttempts = 25;   // ~5s
+
+    if (!foregroundTried && attempt >= backgroundAttempts) {
+        SFLog(@"%@ 后台拉不起 scene，改为前台启动一次", self.bundleIdentifier);
+        [SFSceneRegistry launchInForeground:self.bundleIdentifier];
+        self.openedFromForeground = YES;
+        [self pollSceneAttempt:0 foregroundFallbackTried:YES completion:completion];
+        return;
+    }
+
+    if (foregroundTried && attempt >= foregroundAttempts) {
+        SFLog(@"%@ 始终没有 scene", self.bundleIdentifier);
+        if (completion) {
+            completion(NO, @"拿不到该 App 的场景\n请先手动打开它一次，再重新选");
+        }
+        return;
+    }
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [self pollSceneAttempt:attempt + 1
+        foregroundFallbackTried:foregroundTried
+                     completion:completion];
+    });
+}
+
+#pragma mark - 挂载图层
+
+- (void)attachScene:(id)scene completion:(SFSceneStartCompletion)completion {
+    self.scene = scene;
+
+    Class containerCls = NSClassFromString(@"_UISceneLayerHostContainerView");
+    if (!containerCls) {
+        if (completion) completion(NO, @"系统没有 _UISceneLayerHostContainerView");
+        return;
+    }
+
+    id container = nil;
     @try {
-        if (ctrlCls) {
-            id ctrl = ((id (*)(id, SEL))objc_msgSend)(ctrlCls, @selector(sharedInstance));
-            if (SFHas(ctrl, @"applicationWithBundleIdentifier:")) {
-                app = ((id (*)(id, SEL, id))objc_msgSend)(ctrl,
-                                                          NSSelectorFromString(@"applicationWithBundleIdentifier:"),
-                                                          self.bundleIdentifier);
+        if ([containerCls instancesRespondToSelector:@selector(initWithScene:debugDescription:)]) {
+            container = ((id (*)(id, SEL, id, id))objc_msgSend)([containerCls alloc],
+                                                               @selector(initWithScene:debugDescription:),
+                                                               scene, @"SplitFloat");
+        } else if ([containerCls instancesRespondToSelector:@selector(initWithScene:)]) {
+            container = ((id (*)(id, SEL, id))objc_msgSend)([containerCls alloc],
+                                                            @selector(initWithScene:),
+                                                            scene);
+        }
+    } @catch (NSException *e) {
+        SFLog(@"创建图层容器异常: %@", e.reason);
+    }
+
+    if (!container) {
+        if (completion) completion(NO, @"图层容器创建失败");
+        return;
+    }
+
+    CGRect screen = SFScreenBounds();
+    ((UIView *)container).frame = CGRectMake(0, 0, screen.size.width, screen.size.height);
+    ((UIView *)container).clipsToBounds = YES;
+    ((UIView *)container).backgroundColor = [UIColor blackColor];
+    self.container = container;
+    self.contentView = (UIView *)container;
+
+    [self refreshLayers];
+
+    [SFSceneRegistry setScene:scene foreground:YES];
+    [SFSceneRegistry startKeepAliveForBundleIdentifier:self.bundleIdentifier];
+    [SFSceneRegistry acquireProcessAssertionForBundleIdentifier:self.bundleIdentifier];
+
+    [self startRefreshTimer];
+
+    SFLog(@"%@ 场景已挂载，图层 %lu 个", self.bundleIdentifier,
+          (unsigned long)self.layerViews.count);
+
+    if (completion) completion(YES, nil);
+
+    if (self.openedFromForeground) {
+        // 刚才是前台拉起来的，挂好之后退回桌面，小窗就是唯一可见的画面
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.55 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [SFSceneRegistry goHomeIfPossible];
+        });
+    }
+}
+
+- (void)startRefreshTimer {
+    if (self.refreshTimer) return;
+
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                                    dispatch_get_main_queue());
+    dispatch_source_set_timer(timer, dispatch_walltime(NULL, 0),
+                              0.4 * NSEC_PER_SEC, 0.1 * NSEC_PER_SEC);
+    __weak typeof(self) weakSelf = self;
+    dispatch_source_set_event_handler(timer, ^{
+        [weakSelf refreshLayers];
+    });
+    dispatch_resume(timer);
+    self.refreshTimer = timer;
+}
+
+- (void)refreshLayers {
+    id scene = self.scene;
+    if (!scene || !self.container) return;
+
+    @try {
+        if (![scene respondsToSelector:@selector(layerManager)]) return;
+        id layerManager = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(layerManager));
+        if (![layerManager respondsToSelector:@selector(layers)]) return;
+
+        NSArray *layers = ((id (*)(id, SEL))objc_msgSend)(layerManager, @selector(layers));
+        if (![layers isKindOfClass:[NSArray class]]) return;
+
+        NSMutableSet<NSString *> *aliveKeys = [NSMutableSet set];
+
+        for (id layer in layers) {
+            NSString *key = SFLayerKey(layer);
+            if (key.length == 0) continue;
+            [aliveKeys addObject:key];
+
+            if (self.layerViews[key]) continue;
+
+            UIView *hostView = nil;
+            if ([self.container respondsToSelector:@selector(_createHostViewForLayer:)]) {
+                hostView = ((id (*)(id, SEL, id))objc_msgSend)(self.container,
+                                                               @selector(_createHostViewForLayer:),
+                                                               layer);
+            }
+            if (!hostView) {
+                Class contextViewCls = NSClassFromString(@"_UIContextLayerHostView");
+                if (contextViewCls &&
+                    [contextViewCls instancesRespondToSelector:@selector(initWithSceneLayer:)]) {
+                    hostView = ((id (*)(id, SEL, id))objc_msgSend)([contextViewCls alloc],
+                                                                   @selector(initWithSceneLayer:),
+                                                                   layer);
+                }
+            }
+            if (!hostView) continue;
+
+            self.layerViews[key] = hostView;
+
+            BOOL externalEnabled = [SFPreferences boolForKey:@"SFEnableExternalLayerWindow" fallback:YES];
+
+            if (externalEnabled && SFIsExternalLayerHostView(hostView)) {
+                // 键盘、相机预览这类外部图层：独立高层级窗口，位置由图层自己决定
+                NSString *externalKey = [self.bundleIdentifier stringByAppendingFormat:@".%@", key];
+                [[SFExternalLayerWindow sharedInstance] setHostView:hostView forKey:externalKey];
+            } else {
+                hostView.frame = ((UIView *)self.container).bounds;
+                hostView.autoresizingMask =
+                    UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+                [(UIView *)self.container addSubview:hostView];
             }
         }
-        // 已经在跑就不用管
-        if (app && [[app valueForKey:@"pid"] intValue] > 0) return;
-    } @catch (NSException *e) {
-        // 忽略
-    }
 
-    @try {
-        int ret = SBSLaunchApplicationWithIdentifier((__bridge CFStringRef)self.bundleIdentifier, true);
-        SFLog(@"挂起态启动 %@ -> %d", self.bundleIdentifier, ret);
-    } @catch (NSException *e) {
-        SFLog(@"挂起态启动异常: %@", e.reason);
-    }
-}
-
-- (BOOL)isAppRunning {
-    Class ctrlCls = NSClassFromString(@"SBApplicationController");
-    if (!ctrlCls) return NO;
-    @try {
-        id ctrl = ((id (*)(id, SEL))objc_msgSend)(ctrlCls, @selector(sharedInstance));
-        if (!SFHas(ctrl, @"applicationWithBundleIdentifier:")) return NO;
-        id app = ((id (*)(id, SEL, id))objc_msgSend)(ctrl,
-                                                     NSSelectorFromString(@"applicationWithBundleIdentifier:"),
-                                                     self.bundleIdentifier);
-        if (!app) return NO;
-        if (SFHas(app, @"isRunning")) {
-            return ((BOOL (*)(id, SEL))objc_msgSend)(app, NSSelectorFromString(@"isRunning"));
-        }
-        NSNumber *pid = [app valueForKey:@"pid"];
-        return [pid intValue] > 0;
-    } @catch (NSException *e) {
-        return NO;
-    }
-}
-
-- (void)waitForAppReadyAttempt:(NSUInteger)attempt completion:(SFSceneStartCompletion)completion {
-    if (attempt > 0 && [self isAppRunning]) {
-        [self buildSceneAndPresentWithCompletion:completion];
-        return;
-    }
-
-    if (attempt >= SFWarmLaunchMaxAttempts) {
-        // 进程没起来也硬试一次：建场景本身有时就能把进程拉起来
-        SFLog(@"等待 %@ 就绪超时，仍然尝试建场景", self.bundleIdentifier);
-        [self buildSceneAndPresentWithCompletion:completion];
-        return;
-    }
-
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        [self waitForAppReadyAttempt:attempt + 1 completion:completion];
-    });
-}
-
-#pragma mark 建场景
-
-- (void)buildSceneAndPresentWithCompletion:(SFSceneStartCompletion)completion {
-    NSString *error = nil;
-    BOOL ok = [self buildScene:&error];
-    if (!ok) {
-        SFLog(@"建场景失败: %@", error);
-        if (completion) completion(NO, error ?: @"场景创建失败");
-        return;
-    }
-
-    [self updateFrame:self.currentFrame];
-
-    // 给 App 一点时间把首帧画出来
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        BOOL visible = (self.presentationView != nil);
-        if (!visible) {
-            if (completion) completion(NO, @"App 未返回画面，可能需要先手动启动一次该 App");
-            return;
-        }
-        if (completion) completion(YES, nil);
-    });
-}
-
-- (BOOL)buildScene:(NSString **)error {
-    Class defCls        = NSClassFromString(@"FBSMutableSceneDefinition");
-    Class identityCls   = NSClassFromString(@"FBSSceneIdentity");
-    Class clientIdCls   = NSClassFromString(@"FBSSceneClientIdentity");
-    Class managerCls    = NSClassFromString(@"FBSceneManager");
-    Class specCls       = NSClassFromString(@"SBApplicationSceneSpecification")
-                          ?: NSClassFromString(@"FBSApplicationSceneSpecification");
-
-    if (!defCls || !identityCls || !managerCls) {
-        if (error) *error = @"FrontBoard 私有类不可用";
-        return NO;
-    }
-
-    @try {
-        NSString *sceneIdentifier = [NSString stringWithFormat:@"com.muzikeji.splitfloat.%@.%@",
-                                     self.bundleIdentifier,
-                                     [[NSUUID UUID] UUIDString]];
-
-        id definition = [[defCls alloc] init];
-
-        id identity = ((id (*)(id, SEL, id))objc_msgSend)(identityCls,
-                                                          @selector(identityForIdentifier:),
-                                                          sceneIdentifier);
-        SFSetObject(definition, @"setIdentity:", identity);
-
-        if (clientIdCls && SFHas(clientIdCls, @"localIdentity")) {
-            id clientIdentity = ((id (*)(id, SEL))objc_msgSend)(clientIdCls, @selector(localIdentity));
-            SFSetObject(definition, @"setClientIdentity:", clientIdentity);
-        }
-
-        id spec = specCls ? [[specCls alloc] init] : nil;
-        if (spec) {
-            // 各版本字段名不一致，能设的都设一遍；设不上的会被安全忽略
-            SFSetObjectOrKVC(spec, @"setBundleIdentifier:", @"bundleIdentifier", self.bundleIdentifier);
-            SFSetObjectOrKVC(spec, @"setApplicationIdentifier:", @"applicationIdentifier", self.bundleIdentifier);
-            SFSetObjectOrKVC(spec, @"setSceneIdentifier:", @"sceneIdentifier", sceneIdentifier);
-            SFSetObject(definition, @"setSpecification:", spec);
-        }
-
-        SFSetObjectOrKVC(definition, @"setBundleIdentifier:", @"bundleIdentifier", self.bundleIdentifier);
-        SFSetObjectOrKVC(definition, @"setApplicationIdentifier:", @"applicationIdentifier", self.bundleIdentifier);
-        SFSetObjectOrKVC(definition, @"setSceneIdentifier:", @"sceneIdentifier", sceneIdentifier);
-
-        id manager = ((id (*)(id, SEL))objc_msgSend)(managerCls, @selector(sharedInstance));
-        if (!SFHas(manager, @"createSceneWithDefinition:")) {
-            if (error) *error = @"FBSceneManager 不支持 createSceneWithDefinition:";
-            return NO;
-        }
-
-        id scene = ((id (*)(id, SEL, id))objc_msgSend)(manager,
-                                                       @selector(createSceneWithDefinition:),
-                                                       definition);
-        if (!scene) {
-            if (error) *error = @"FBScene 创建返回空";
-            return NO;
-        }
-        self.scene = scene;
-
-        // 场景呈现器：把远程画面包成一个普通 UIView
-        id presentationManager = SFCall0(scene, @"uiPresentationManager");
-        if (!presentationManager) {
-            if (error) *error = @"拿不到 uiPresentationManager";
-            return NO;
-        }
-
-        id presenter = nil;
-        if (SFHas(presentationManager, @"createPresenterWithIdentifier:priority:")) {
-            presenter = ((id (*)(id, SEL, id, double))objc_msgSend)(presentationManager,
-                                                                    @selector(createPresenterWithIdentifier:priority:),
-                                                                    @"splitfloat",
-                                                                    1.0);
-        } else if (SFHas(presentationManager, @"createPresenterWithIdentifier:")) {
-            presenter = ((id (*)(id, SEL, id))objc_msgSend)(presentationManager,
-                                                            NSSelectorFromString(@"createPresenterWithIdentifier:"),
-                                                            @"splitfloat");
-        }
-        if (!presenter) {
-            if (error) *error = @"场景呈现器创建失败";
-            return NO;
-        }
-        self.presenter = presenter;
-
-        if (SFHas(presenter, @"activate")) {
-            ((void (*)(id, SEL))objc_msgSend)(presenter, NSSelectorFromString(@"activate"));
-        }
-
-        UIView *view = SFCall0(presenter, @"presentationView");
-        if (!view) {
-            if (error) *error = @"场景画面为空";
-            return NO;
-        }
-
-        view.frame = CGRectMake(0, 0, MAX(self.currentFrame.size.width, 1),
-                                MAX(self.currentFrame.size.height, 1));
-        view.backgroundColor = [UIColor blackColor];
-        view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        self.presentationView = view;
-
-        if (SFHas(scene, @"activate")) {
-            ((void (*)(id, SEL))objc_msgSend)(scene, NSSelectorFromString(@"activate"));
-        }
-
-        SFLog(@"场景已创建 %@ (scene=%@)", self.bundleIdentifier, sceneIdentifier);
-        return YES;
-    } @catch (NSException *e) {
-        SFLog(@"建场景异常: %@ %@", e.name, e.reason);
-        if (error) *error = [NSString stringWithFormat:@"场景异常: %@", e.reason];
-        return NO;
-    }
-}
-
-#pragma mark 尺寸
-
-- (void)updateFrame:(CGRect)frame {
-    self.currentFrame = frame;
-    if (CGRectIsEmpty(frame)) return;
-
-    self.presentationView.frame = CGRectMake(0, 0, frame.size.width, frame.size.height);
-
-    id scene = self.scene;
-    if (!scene) return;
-
-    @try {
-        if (SFHas(scene, @"updateSettingsWithBlock:")) {
-            void (^block)(id) = ^(id settings) {
-                if (!settings) return;
-                SFSetCGRect(settings, frame);
-                SFSetInteger(settings, @"setInterfaceOrientation:", UIInterfaceOrientationPortrait);
-            };
-            ((void (*)(id, SEL, id))objc_msgSend)(scene,
-                                                  NSSelectorFromString(@"updateSettingsWithBlock:"),
-                                                  block);
+        // 清掉已经消失的图层（键盘收起、相机退出等）
+        for (NSString *key in self.layerViews.allKeys) {
+            if ([aliveKeys containsObject:key]) continue;
+            UIView *view = self.layerViews[key];
+            if (SFIsExternalLayerHostView(view)) {
+                NSString *externalKey = [self.bundleIdentifier stringByAppendingFormat:@".%@", key];
+                [[SFExternalLayerWindow sharedInstance] removeHostViewForKey:externalKey];
+            }
+            [view removeFromSuperview];
+            [self.layerViews removeObjectForKey:key];
         }
     } @catch (NSException *e) {
-        SFLog(@"更新场景尺寸失败: %@", e.reason);
+        SFLog(@"同步图层异常: %@", e.reason);
     }
 }
 
-#pragma mark 清理
+#pragma mark - 关闭
 
 - (void)stop {
-    @try {
-        if (self.presenter && SFHas(self.presenter, @"deactivate")) {
-            ((void (*)(id, SEL))objc_msgSend)(self.presenter, NSSelectorFromString(@"deactivate"));
-        }
-        if (self.presenter && SFHas(self.presenter, @"invalidate")) {
-            ((void (*)(id, SEL))objc_msgSend)(self.presenter, NSSelectorFromString(@"invalidate"));
-        }
-        if (self.scene && SFHas(self.scene, @"invalidate")) {
-            ((void (*)(id, SEL))objc_msgSend)(self.scene, NSSelectorFromString(@"invalidate"));
-        }
-    } @catch (NSException *e) {
-        SFLog(@"关闭场景异常: %@", e.reason);
-    }
+    [self stopRefreshTimer];
+    [SFSceneRegistry stopKeepAliveForBundleIdentifier:self.bundleIdentifier];
+    [SFSceneRegistry releaseProcessAssertionForBundleIdentifier:self.bundleIdentifier];
 
-    [self.presentationView removeFromSuperview];
-    self.presentationView = nil;
-    self.presenter = nil;
+    for (NSString *key in self.layerViews.allKeys) {
+        UIView *view = self.layerViews[key];
+        if (SFIsExternalLayerHostView(view)) {
+            NSString *externalKey = [self.bundleIdentifier stringByAppendingFormat:@".%@", key];
+            [[SFExternalLayerWindow sharedInstance] removeHostViewForKey:externalKey];
+        }
+        [view removeFromSuperview];
+    }
+    [self.layerViews removeAllObjects];
+
+    [((UIView *)self.container) removeFromSuperview];
+    self.container = nil;
+    self.contentView = nil;
     self.scene = nil;
+    self.started = NO;
+
+    SFLog(@"%@ 小窗场景已释放", self.bundleIdentifier);
+}
+
+- (void)stopRefreshTimer {
+    if (!self.refreshTimer) return;
+    dispatch_source_cancel(self.refreshTimer);
+    self.refreshTimer = nil;
 }
 
 @end

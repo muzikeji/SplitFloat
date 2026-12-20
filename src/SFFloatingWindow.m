@@ -1,5 +1,6 @@
 #import "SFFloatingWindow.h"
 #import "SFSceneHost.h"
+#import "SFPreferences.h"
 #import "SFUtil.h"
 #import "SFConfig.h"
 
@@ -144,8 +145,10 @@
 
 - (void)resetFrame {
     CGSize screen = SFScreenBounds().size;
-    CGFloat width  = floor(screen.width  * SFWindowWidthRatio);
-    CGFloat height = floor(screen.height * SFWindowHeightRatio);
+    CGFloat widthRatio  = [SFPreferences floatForKey:@"SFWindowWidthRatio" fallback:SFWindowWidthRatio];
+    CGFloat heightRatio = [SFPreferences floatForKey:@"SFWindowHeightRatio" fallback:SFWindowHeightRatio];
+    CGFloat width  = floor(screen.width  * widthRatio);
+    CGFloat height = floor(screen.height * heightRatio);
     CGFloat originX = screen.width - width - 12.0;
     CGFloat originY = SFTopInset() + 14.0 + self.levelOffset * SFCascadeOffset;
 
@@ -162,7 +165,6 @@
 - (void)setFrame:(CGRect)frame {
     [super setFrame:frame];
     [self layoutChrome];
-    [self.sceneHost updateFrame:self.sceneContainer.bounds];
 }
 
 - (void)layoutChrome {
@@ -193,6 +195,25 @@
 
     _sceneContainer.hidden = self.collapsed;
     _resizeHandle.hidden = self.collapsed;
+
+    [self updateContentLayout];
+}
+
+// App 的内容是按整屏尺寸渲染的，这里等比缩放塞进小窗，避免它按小窗尺寸重新排版
+- (void)updateContentLayout {
+    UIView *content = _sceneHost.contentView;
+    if (!content) return;
+
+    CGSize screen = SFScreenBounds().size;
+    CGSize box = _sceneContainer.bounds.size;
+    if (screen.width <= 1 || screen.height <= 1 || box.width <= 1 || box.height <= 1) return;
+
+    CGFloat scale = MIN(box.width / screen.width, box.height / screen.height);
+
+    content.transform = CGAffineTransformIdentity;
+    content.bounds = CGRectMake(0, 0, screen.width, screen.height);
+    content.center = CGPointMake(box.width / 2.0, box.height / 2.0);
+    content.transform = CGAffineTransformMakeScale(scale, scale);
 }
 
 #pragma mark - 手势
@@ -314,7 +335,7 @@
 }
 
 - (void)handleRetryTap:(UITapGestureRecognizer *)gesture {
-    if (_sceneHost && !_sceneHost.presentationView) [self reload];
+    if (_sceneHost && _sceneHost.contentView.subviews.count == 0) [self reload];
 }
 
 #pragma mark - 按钮
@@ -396,7 +417,7 @@
     _spinner.hidden = NO;
 
     __weak typeof(self) weakSelf = self;
-    [_sceneHost startWithFrame:_sceneContainer.bounds completion:^(BOOL ok, NSString *message) {
+    [_sceneHost startWithCompletion:^(BOOL ok, NSString *message) {
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
@@ -409,20 +430,30 @@
     [_spinner stopAnimating];
     _spinner.hidden = YES;
 
-    if (ok && _sceneHost.presentationView) {
-        _hintLabel.hidden = YES;
+    UIView *content = _sceneHost.contentView;
+    if (ok && content && content.subviews.count > 0) {
         _sceneContainer.backgroundColor = [UIColor blackColor];
-        UIView *view = _sceneHost.presentationView;
-        view.frame = _sceneContainer.bounds;
-        view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [_sceneContainer addSubview:view];
-        SFLog(@"%@ 已在小窗中运行", self.appInfo.bundleIdentifier);
+        if (content.superview != _sceneContainer) {
+            [_sceneContainer addSubview:content];
+        }
+        [self updateContentLayout];
+        [_sceneContainer bringSubviewToFront:_hintLabel];
+        _hintLabel.hidden = YES;
+        SFLog(@"%@ 已在小窗中运行（%lu 层）", self.appInfo.bundleIdentifier,
+              (unsigned long)content.subviews.count);
         return;
     }
 
     _hintLabel.hidden = NO;
-    _hintLabel.text = [NSString stringWithFormat:@"启动失败\n%@\n\n点这里重试", message ?: @"未知错误"];
-    SFLog(@"%@ 小窗启动失败: %@", self.appInfo.bundleIdentifier, message);
+    [_sceneContainer bringSubviewToFront:_hintLabel];
+    NSString *detail = message;
+    if (!detail.length) {
+        detail = (content && content.subviews.count == 0)
+            ? @"场景拿到了但没有任何图层，App 可能还没渲染完成"
+            : @"未知错误";
+    }
+    _hintLabel.text = [NSString stringWithFormat:@"启动失败\n%@\n\n点这里重试", detail];
+    SFLog(@"%@ 小窗启动失败: %@", self.appInfo.bundleIdentifier, detail);
 }
 
 - (void)reload {

@@ -11,5 +11,6 @@
 + (instancetype)sharedHandle;
 - (void)install;
 - (void)uninstall;
+- (void)applyPreferences;
 
 @end

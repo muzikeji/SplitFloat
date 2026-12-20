@@ -1,0 +1,372 @@
+#import "SFSceneRegistry.h"
+#import "SFPrivateAPI.h"
+#import "SFConfig.h"
+
+static NSMutableDictionary<NSString *, id> *SFAssertions(void) {
+    static NSMutableDictionary *dict;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ dict = [NSMutableDictionary dictionary]; });
+    return dict;
+}
+
+static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(void) {
+    static NSMutableDictionary *dict;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ dict = [NSMutableDictionary dictionary]; });
+    return dict;
+}
+
+@implementation SFSceneRegistry
+
+#pragma mark - 找 sceneManager
+
++ (id)sceneManager {
+    Class workspaceCls = NSClassFromString(@"SBMainWorkspace");
+    @try {
+        if (workspaceCls && [workspaceCls respondsToSelector:@selector(sharedInstance)]) {
+            id workspace = ((id (*)(id, SEL))objc_msgSend)(workspaceCls, @selector(sharedInstance));
+            if (workspace && [workspace respondsToSelector:@selector(sceneManager)]) {
+                id manager = ((id (*)(id, SEL))objc_msgSend)(workspace, @selector(sceneManager));
+                if (manager) return manager;
+            }
+        }
+    } @catch (NSException *e) {
+        SFLog(@"取 SB 的 sceneManager 失败: %@", e.reason);
+    }
+
+    Class fbManagerCls = NSClassFromString(@"FBSceneManager");
+    if (fbManagerCls && [fbManagerCls respondsToSelector:@selector(sharedInstance)]) {
+        return ((id (*)(id, SEL))objc_msgSend)(fbManagerCls, @selector(sharedInstance));
+    }
+    return nil;
+}
+
++ (id)findSceneInDictionary:(id)dict identifier:(NSString *)bundleIdentifier {
+    if (![dict isKindOfClass:[NSDictionary class]] || [(NSDictionary *)dict count] == 0) return nil;
+
+    NSDictionary *scenes = (NSDictionary *)dict;
+    id exact = scenes[bundleIdentifier];
+    if (exact) return exact;
+
+    for (NSString *key in scenes.allKeys) {
+        if (![key isKindOfClass:[NSString class]]) continue;
+        if ([key containsString:bundleIdentifier]) return scenes[key];
+    }
+    return nil;
+}
+
++ (id)sceneFromHandle:(id)handle {
+    if (!handle) return nil;
+    if ([handle respondsToSelector:@selector(scene)]) {
+        return ((id (*)(id, SEL))objc_msgSend)(handle, @selector(scene));
+    }
+    return nil;
+}
+
++ (id)sceneForBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return nil;
+
+    id manager = [self sceneManager];
+    if (!manager) return nil;
+
+    @try {
+        // 1. manager 自己身上的场景字典
+        for (NSString *ivarName in @[@"_scenesByID", @"_scenes"]) {
+            id scene = [self findSceneInDictionary:SFGetIvar(manager, ivarName.UTF8String)
+                                        identifier:bundleIdentifier];
+            if (scene) return scene;
+        }
+
+        // 2. iOS 15/16：场景挂在 manager 的 _workspace 上
+        id workspace = SFGetIvar(manager, "_workspace");
+        if (workspace) {
+            for (NSString *ivarName in @[@"_allScenesByID", @"_scenesByIdentifier", @"_scenesByID"]) {
+                id scene = [self findSceneInDictionary:SFGetIvar(workspace, ivarName.UTF8String)
+                                            identifier:bundleIdentifier];
+                if (scene) return scene;
+            }
+        }
+
+        // 3. 场景句柄映射表
+        for (NSString *ivarName in @[@"_persistentMapSceneIdentityToSceneHandle",
+                                     @"_transientMapSceneIdentityToSceneHandle"]) {
+            id map = SFGetIvar(manager, ivarName.UTF8String);
+            if ([map respondsToSelector:@selector(allValues)]) {
+                for (id handle in [map allValues]) {
+                    NSString *sceneIdentifier = nil;
+                    if ([handle respondsToSelector:@selector(sceneIdentifier)]) {
+                        sceneIdentifier = ((id (*)(id, SEL))objc_msgSend)(handle, @selector(sceneIdentifier));
+                    }
+                    if (sceneIdentifier.length && [sceneIdentifier containsString:bundleIdentifier]) {
+                        id scene = [self sceneFromHandle:handle];
+                        if (scene) return scene;
+                    }
+                }
+            }
+        }
+
+        // 4. allScenes 一把梭
+        if ([manager respondsToSelector:@selector(allScenes)]) {
+            id all = ((id (*)(id, SEL))objc_msgSend)(manager, @selector(allScenes));
+            for (id scene in all) {
+                if (![scene respondsToSelector:@selector(identifier)]) continue;
+                NSString *identifier = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(identifier));
+                if ([identifier isKindOfClass:[NSString class]] &&
+                    [identifier containsString:bundleIdentifier]) {
+                    return scene;
+                }
+            }
+        }
+
+        // 5. 深度扫 ivar，兜底
+        unsigned int count = 0;
+        Ivar *ivars = class_copyIvarList([manager class], &count);
+        for (unsigned int i = 0; i < count; i++) {
+            const char *type = ivar_getTypeEncoding(ivars[i]);
+            if (!type || type[0] != '@') continue;
+            id value = SFGetIvar(manager, ivar_getName(ivars[i]));
+            if (![value isKindOfClass:[NSDictionary class]]) continue;
+
+            NSDictionary *dict = (NSDictionary *)value;
+            for (NSString *key in dict) {
+                if (![key isKindOfClass:[NSString class]]) continue;
+                if (![key containsString:bundleIdentifier]) continue;
+                id candidate = dict[key];
+                if ([candidate respondsToSelector:@selector(layerManager)] ||
+                    [candidate respondsToSelector:@selector(identifier)]) {
+                    free(ivars);
+                    return candidate;
+                }
+                id scene = [self sceneFromHandle:candidate];
+                if (scene) {
+                    free(ivars);
+                    return scene;
+                }
+            }
+        }
+        if (ivars) free(ivars);
+    } @catch (NSException *e) {
+        SFLog(@"查找 %@ 的 scene 异常: %@", bundleIdentifier, e.reason);
+    }
+
+    return nil;
+}
+
++ (BOOL)hasSceneForBundleIdentifier:(NSString *)bundleIdentifier {
+    return [self sceneForBundleIdentifier:bundleIdentifier] != nil;
+}
+
+#pragma mark - 前台状态
+
++ (void)setScene:(id)scene foreground:(BOOL)foreground {
+    if (!scene) return;
+
+    @try {
+        if ([scene respondsToSelector:@selector(settings)]) {
+            id settings = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(settings));
+            if ([settings respondsToSelector:@selector(mutableCopy)]) {
+                id mutable = ((id (*)(id, SEL))objc_msgSend)(settings, @selector(mutableCopy));
+                if ([mutable respondsToSelector:@selector(setForeground:)]) {
+                    ((void (*)(id, SEL, BOOL))objc_msgSend)(mutable, @selector(setForeground:), foreground);
+                    if ([scene respondsToSelector:@selector(updateSettings:withTransitionContext:)]) {
+                        ((void (*)(id, SEL, id, id))objc_msgSend)(scene,
+                                                                  @selector(updateSettings:withTransitionContext:),
+                                                                  mutable, nil);
+                        return;
+                    }
+                }
+            }
+        }
+
+        // 老系统：直接改 _mutableSettings 的 ivar
+        id mutable = SFGetIvar(scene, "_mutableSettings");
+        if (mutable) {
+            SFSetIvarBool(mutable, "_foreground", foreground);
+            if ([scene respondsToSelector:@selector(updateSettings:withTransitionContext:)]) {
+                ((void (*)(id, SEL, id, id))objc_msgSend)(scene,
+                                                          @selector(updateSettings:withTransitionContext:),
+                                                          mutable, nil);
+            }
+        }
+    } @catch (NSException *e) {
+        SFLog(@"设置 scene 前台态失败: %@", e.reason);
+    }
+}
+
++ (void)startKeepAliveForBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return;
+    [self stopKeepAliveForBundleIdentifier:bundleIdentifier];
+
+    // 每秒把 scene 顶回前台，否则 App 退到后台后图层会被系统收走，小窗就黑了
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                                    dispatch_get_main_queue());
+    dispatch_source_set_timer(timer, dispatch_walltime(NULL, 0),
+                              1.0 * NSEC_PER_SEC, 0.1 * NSEC_PER_SEC);
+    dispatch_source_set_event_handler(timer, ^{
+        id scene = [SFSceneRegistry sceneForBundleIdentifier:bundleIdentifier];
+        if (scene) [SFSceneRegistry setScene:scene foreground:YES];
+    });
+    dispatch_resume(timer);
+    SFKeepAliveTimers()[bundleIdentifier] = timer;
+    SFLog(@"%@ 开始保活", bundleIdentifier);
+}
+
++ (void)stopKeepAliveForBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return;
+    dispatch_source_t timer = SFKeepAliveTimers()[bundleIdentifier];
+    if (!timer) return;
+    dispatch_source_cancel(timer);
+    [SFKeepAliveTimers() removeObjectForKey:bundleIdentifier];
+    SFLog(@"%@ 停止保活", bundleIdentifier);
+}
+
+#pragma mark - 启动
+
++ (BOOL)launchInBackground:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return NO;
+    @try {
+        int ret = SBSLaunchApplicationWithIdentifier((__bridge CFStringRef)bundleIdentifier, true);
+        SFLog(@"挂起态启动 %@ -> %d", bundleIdentifier, ret);
+        return ret == 0;
+    } @catch (NSException *e) {
+        SFLog(@"挂起态启动异常: %@", e.reason);
+        return NO;
+    }
+}
+
++ (void)launchInForeground:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return;
+    @try {
+        id springBoard = [UIApplication sharedApplication];
+        SEL selector = NSSelectorFromString(@"launchApplicationWithIdentifier:suspended:");
+        if ([springBoard respondsToSelector:selector]) {
+            ((void (*)(id, SEL, id, BOOL))objc_msgSend)(springBoard, selector, bundleIdentifier, NO);
+            SFLog(@"前台启动 %@（SpringBoard）", bundleIdentifier);
+        } else {
+            SBSLaunchApplicationWithIdentifier((__bridge CFStringRef)bundleIdentifier, false);
+            SFLog(@"前台启动 %@（SpringBoardServices）", bundleIdentifier);
+        }
+    } @catch (NSException *e) {
+        SFLog(@"前台启动异常: %@", e.reason);
+    }
+}
+
++ (int)pidForBundleIdentifier:(NSString *)bundleIdentifier {
+    Class controllerCls = NSClassFromString(@"SBApplicationController");
+    if (!controllerCls) return 0;
+
+    @try {
+        id controller = ((id (*)(id, SEL))objc_msgSend)(controllerCls, @selector(sharedInstance));
+        SEL selector = NSSelectorFromString(@"applicationWithBundleIdentifier:");
+        if (![controller respondsToSelector:selector]) return 0;
+
+        id app = ((id (*)(id, SEL, id))objc_msgSend)(controller, selector, bundleIdentifier);
+        if (!app) return 0;
+
+        if ([app respondsToSelector:@selector(pid)]) {
+            return ((int (*)(id, SEL))objc_msgSend)(app, @selector(pid));
+        }
+        id state = [app respondsToSelector:@selector(processState)]
+            ? ((id (*)(id, SEL))objc_msgSend)(app, @selector(processState)) : nil;
+        if (state && [state respondsToSelector:@selector(pid)]) {
+            return ((int (*)(id, SEL))objc_msgSend)(state, @selector(pid));
+        }
+    } @catch (NSException *e) {
+        SFLog(@"取 pid 异常: %@", e.reason);
+    }
+    return 0;
+}
+
+#pragma mark - 进程断言
+
++ (void)acquireProcessAssertionForBundleIdentifier:(NSString *)bundleIdentifier {
+    int pid = [self pidForBundleIdentifier:bundleIdentifier];
+    if (pid <= 0) {
+        SFLog(@"%@ 没有 pid，跳过断言", bundleIdentifier);
+        return;
+    }
+    if (SFAssertions()[bundleIdentifier]) return;
+
+    @try {
+        Class targetCls = NSClassFromString(@"RBSTarget");
+        Class attributeCls = NSClassFromString(@"RBSLegacyAttribute");
+        Class assertionCls = NSClassFromString(@"RBSAssertion");
+        if (!targetCls || !attributeCls || !assertionCls) return;
+
+        id target = ((id (*)(id, SEL, int))objc_msgSend)(targetCls, @selector(targetWithPid:), pid);
+        NSUInteger flags = SFBKSProcessAssertionPreventTaskSuspend |
+                           SFBKSProcessAssertionPreventTaskThrottleDown |
+                           SFBKSProcessAssertionWantsForegroundResourcePriority |
+                           SFBKSProcessAssertionPreventThrottleDownUI;
+        id attribute = ((id (*)(id, SEL, NSUInteger, NSUInteger))objc_msgSend)(
+            attributeCls, @selector(attributeWithReason:flags:),
+            (NSUInteger)SFBKSProcessAssertionReasonBackgroundUI, flags);
+
+        id assertion = ((id (*)(id, SEL, id, id, id))objc_msgSend)(
+            [assertionCls alloc],
+            @selector(initWithExplanation:target:attributes:),
+            @"SplitFloat 保持小窗 App 存活", target, @[attribute]);
+
+        NSError *error = nil;
+        BOOL ok = ((BOOL (*)(id, SEL, NSError **))objc_msgSend)(assertion,
+                                                               @selector(acquireWithError:),
+                                                               &error);
+        if (ok) {
+            SFAssertions()[bundleIdentifier] = assertion;
+            SFLog(@"%@ pid=%d 已拿到进程断言", bundleIdentifier, pid);
+        } else {
+            SFLog(@"%@ 进程断言失败: %@", bundleIdentifier, error);
+        }
+
+        // 有些系统上进程已经被挂起，补一刀 SIGCONT
+        kill(pid, SIGCONT);
+    } @catch (NSException *e) {
+        SFLog(@"进程断言异常: %@", e.reason);
+    }
+}
+
++ (void)releaseProcessAssertionForBundleIdentifier:(NSString *)bundleIdentifier {
+    id assertion = SFAssertions()[bundleIdentifier];
+    if (!assertion) return;
+    @try {
+        if ([assertion respondsToSelector:@selector(invalidate)]) {
+            ((void (*)(id, SEL))objc_msgSend)(assertion, @selector(invalidate));
+        }
+    } @catch (NSException *e) {
+        SFLog(@"释放断言异常: %@", e.reason);
+    }
+    [SFAssertions() removeObjectForKey:bundleIdentifier];
+}
+
+#pragma mark - 回桌面
+
++ (void)goHomeIfPossible {
+    @try {
+        Class switcherCls = NSClassFromString(@"SBMainSwitcherViewController");
+        Class layoutCls = NSClassFromString(@"SBAppLayout");
+        if (!switcherCls || !layoutCls) return;
+
+        id switcher = ((id (*)(id, SEL))objc_msgSend)(switcherCls, @selector(sharedInstance));
+        SEL dismissSelector = @selector(_dismissSwitcherNoninteractivelyToAppLayout:dismissFloatingSwitcher:animated:);
+        if (![switcher respondsToSelector:dismissSelector]) return;
+
+        id homeLayout = ((id (*)(id, SEL))objc_msgSend)(layoutCls, @selector(homeScreenAppLayout));
+        if (!homeLayout) return;
+
+        ((void (*)(id, SEL, id, BOOL, BOOL))objc_msgSend)(switcher, dismissSelector,
+                                                          homeLayout, NO, NO);
+        SFLog(@"已切回桌面");
+    } @catch (NSException *e) {
+        SFLog(@"回桌面失败: %@", e.reason);
+    }
+}
+
+
++ (void)terminateBundleIdentifier:(NSString *)bundleIdentifier {
+    int pid = [self pidForBundleIdentifier:bundleIdentifier];
+    if (pid <= 0) return;
+    kill(pid, SIGKILL);
+    SFLog(@"已结束 %@ (pid=%d)", bundleIdentifier, pid);
+}
+
+@end

@@ -1,0 +1,20 @@
+//
+//  SFPreferences.h
+//  偏好读取：设置面板写 CFPreferences 域 com.muzikeji.splitfloat，SpringBoard 这边同步读。
+//
+
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+
+extern NSString *const SFPreferencesDomain;
+extern NSString *const SFPreferencesChangedNotification;   // darwin notification 名
+
+@interface SFPreferences : NSObject
+
++ (CGFloat)floatForKey:(NSString *)key fallback:(CGFloat)fallback;
++ (BOOL)boolForKey:(NSString *)key fallback:(BOOL)fallback;
++ (NSInteger)integerForKey:(NSString *)key fallback:(NSInteger)fallback;
+
++ (void)startObservingChanges:(void (^)(void))handler;
+
+@end

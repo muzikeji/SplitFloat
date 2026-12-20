@@ -1,11 +1,10 @@
 //
 //  SFSceneHost.h
-//  把一个第三方 App 的界面以「独立 FBScene」的形式托管到我们自己创建的容器视图里。
+//  把某个 App 正在运行的场景（FBScene）的图层，挂成一个可放进小窗的普通视图。
 //
-//  为什么不是简单的 addSubview：App 的 UI 在它自己的进程里渲染，SpringBoard 只能通过
-//  FrontBoard 的场景（FBScene）+ 场景呈现器（UIScenePresenter）拿到一个远程视图。
-//  每建一个新场景，App 端 UIKit 就会新开一个 UIWindowScene，这也是「同一个 App 开多个
-//  小窗」能成立的原因。
+//  关键点：不要新建 FBScene —— 新建出来的 scene 没有任何进程渲染，只能得到黑屏。
+//  正确做法是拿 App 自己的 scene，用 _UISceneLayerHostContainerView 逐层生成宿主视图；
+//  键盘、相机预览这类外部图层要单独放到一个高层级窗口里。
 //
 
 #import <UIKit/UIKit.h>
@@ -16,14 +15,14 @@ typedef void (^SFSceneStartCompletion)(BOOL ok, NSString *message);
 @interface SFSceneHost : NSObject
 
 @property (nonatomic, copy, readonly) NSString *bundleIdentifier;
-@property (nonatomic, strong, readonly) UIView *presentationView;
+@property (nonatomic, strong, readonly) UIView *contentView;   // 屏幕尺寸的内容容器，由小窗负责缩放
+@property (nonatomic, strong, readonly) id scene;
+@property (nonatomic, readonly) BOOL running;
 
 - (instancetype)initWithBundleIdentifier:(NSString *)bundleIdentifier;
 
-// 异步：先尝试以挂起态拉起 App，再建场景并呈现
-- (void)startWithFrame:(CGRect)frame completion:(SFSceneStartCompletion)completion;
-
-- (void)updateFrame:(CGRect)frame;
+- (void)startWithCompletion:(SFSceneStartCompletion)completion;
+- (void)refreshLayers;
 - (void)stop;
 
 @end

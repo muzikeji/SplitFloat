@@ -20,9 +20,12 @@ TWEAK_NAME = SplitFloat
 
 SplitFloat_FILES = Tweak.xm \
 	src/SFUtil.m \
+	src/SFPreferences.m \
 	src/SFWindowManager.m \
 	src/SFFloatingWindow.m \
 	src/SFEdgeHandleWindow.m \
+	src/SFExternalLayerWindow.m \
+	src/SFSceneRegistry.m \
 	src/SFSceneHost.m \
 	src/SFAppInfo.m \
 	src/SFAppListProvider.m \
@@ -34,7 +37,10 @@ SplitFloat_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore
 # 这样不依赖私有 .tbd，也不会因为 SDK 版本缺 framework 而链接失败
 SplitFloat_LDFLAGS = -undefined dynamic_lookup
 
+SUBPROJECTS += prefs
+
 include $(THEOS_MAKE_PATH)/tweak.mk
+include $(THEOS_MAKE_PATH)/aggregate.mk
 
 after-install::
 	install.exec "killall -9 SpringBoard"

@@ -3,6 +3,8 @@
 #import "SFEdgeHandleWindow.h"
 #import "SFAppPickerViewController.h"
 #import "SFUtil.h"
+#import "SFPreferences.h"
+#import "SFSceneRegistry.h"
 #import "SFConfig.h"
 
 @interface SFWindowManager ()
@@ -10,7 +12,14 @@
 @property (nonatomic, strong) NSMutableArray<NSString *> *openOrder;
 @property (nonatomic, strong) UIWindow *pickerWindow;
 @property (nonatomic, strong) NSHashTable<UIView *> *summonViews;
+@property (nonatomic, strong) NSMutableArray<UIGestureRecognizer *> *summonGestures;
 @property (nonatomic) BOOL started;
+@end
+
+@interface SFWindowManager ()
+- (void)installSummonGestureOnView:(UIView *)view;
+- (void)rebuildSummonGestures;
+- (UIWindowLevel)stackBaseLevel;
 @end
 
 @implementation SFWindowManager
@@ -30,6 +39,7 @@
         _windows = [NSMutableDictionary dictionary];
         _openOrder = [NSMutableArray array];
         _summonViews = [NSHashTable weakObjectsHashTable];
+        _summonGestures = [NSMutableArray array];
     }
     return self;
 }
@@ -43,29 +53,58 @@
     SFLog(@"加载完成，等待 SpringBoard 就绪");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        if (SFEnableEdgeHandle) {
-            [[SFEdgeHandleWindow sharedHandle] install];
-        }
+        [[SFEdgeHandleWindow sharedHandle] install];
+
         // 也可以挂在 SpringBoard 主窗口上，桌面任意位置都能唤出
         UIView *reference = SFFixedReferenceView();
         if (reference) [self attachSummonGestureToView:reference];
+
+        __weak typeof(self) weakSelf = self;
+        [SFPreferences startObservingChanges:^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) return;
+            [[SFEdgeHandleWindow sharedHandle] applyPreferences];
+            [self rebuildSummonGestures];
+            [self restack];
+        }];
     });
 }
 
 - (void)attachSummonGestureToView:(UIView *)view {
     if (!view) return;
+    if (![SFPreferences boolForKey:@"SFEnableSummonGesture" fallback:YES]) return;
     if ([self.summonViews containsObject:view]) return;
     [self.summonViews addObject:view];
+    [self installSummonGestureOnView:view];
+}
+
+- (void)installSummonGestureOnView:(UIView *)view {
+    NSInteger touches = [SFPreferences integerForKey:@"SFSummonTouchCount"
+                                            fallback:(NSInteger)SFSummonTouchCount];
 
     UITapGestureRecognizer *gesture =
         [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleSummonGesture:)];
     gesture.numberOfTapsRequired = SFSummonTapCount;
-    gesture.numberOfTouchesRequired = SFSummonTouchCount;
+    gesture.numberOfTouchesRequired = MAX(2, MIN(touches, 5));
     gesture.cancelsTouchesInView = NO;
     gesture.delegate = self;
     [view addGestureRecognizer:gesture];
+    [self.summonGestures addObject:gesture];
 
-    SFLog(@"唤出手势已挂到 %@", NSStringFromClass([view class]));
+    SFLog(@"唤出手势已挂到 %@（%ld 指双击）", NSStringFromClass([view class]), (long)gesture.numberOfTouchesRequired);
+}
+
+- (void)rebuildSummonGestures {
+    for (UIGestureRecognizer *gesture in self.summonGestures) {
+        [gesture.view removeGestureRecognizer:gesture];
+    }
+    [self.summonGestures removeAllObjects];
+
+    if (![SFPreferences boolForKey:@"SFEnableSummonGesture" fallback:YES]) return;
+
+    for (UIView *view in self.summonViews.allObjects) {
+        [self installSummonGestureOnView:view];
+    }
 }
 
 - (void)handleSummonGesture:(UITapGestureRecognizer *)gesture {
@@ -157,9 +196,14 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     window.onClose = ^(SFFloatingWindow *closing) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
-        [self.windows removeObjectForKey:closing.appInfo.bundleIdentifier];
-        [self.openOrder removeObject:closing.appInfo.bundleIdentifier];
+        NSString *bundleIdentifier = closing.appInfo.bundleIdentifier;
+        [self.windows removeObjectForKey:bundleIdentifier];
+        [self.openOrder removeObject:bundleIdentifier];
         [self restack];
+
+        if ([SFPreferences boolForKey:@"SFKillAppOnClose" fallback:NO]) {
+            [SFSceneRegistry terminateBundleIdentifier:bundleIdentifier];
+        }
     };
 
     self.windows[info.bundleIdentifier] = window;
@@ -188,12 +232,18 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     [self.openOrder removeAllObjects];
 }
 
+- (UIWindowLevel)stackBaseLevel {
+    BOOL high = [SFPreferences boolForKey:@"SFHighWindowLevel" fallback:YES];
+    return high ? SFWindowLevelBase : (UIWindowLevel)1000000.0;
+}
+
 - (void)restack {
+    UIWindowLevel base = [self stackBaseLevel];
     NSUInteger index = 0;
     for (NSString *bundleIdentifier in self.openOrder) {
         SFFloatingWindow *window = self.windows[bundleIdentifier];
         if (!window) continue;
-        window.windowLevel = SFWindowLevelBase + (CGFloat)index * 10.0;
+        window.windowLevel = base + (CGFloat)index * 10.0;
         index++;
     }
 }

@@ -1,6 +1,7 @@
 #import "SFEdgeHandleWindow.h"
 #import "SFWindowManager.h"
 #import "SFUtil.h"
+#import "SFPreferences.h"
 #import "SFConfig.h"
 
 @interface SFEdgeHandleWindow ()
@@ -73,9 +74,16 @@
 }
 
 - (void)install {
-    self.hidden = NO;
-    self.alpha = SFEdgeHandleAlpha;
+    [self applyPreferences];
     SFLog(@"侧边把手已就位");
+}
+
+- (void)applyPreferences {
+    BOOL enabled = [SFPreferences boolForKey:@"SFEnableEdgeHandle" fallback:SFEnableEdgeHandle];
+    CGFloat alpha = [SFPreferences floatForKey:@"SFEdgeHandleAlpha" fallback:SFEdgeHandleAlpha];
+
+    self.hidden = !enabled;
+    self.alpha = MAX(0.05, MIN(alpha, 1.0));
 }
 
 - (void)uninstall {
@@ -90,6 +98,7 @@
             self.alpha = SFEdgeHandleAlpha;
         }];
     }];
+    if (self.hidden) return;
     [[SFWindowManager sharedInstance] summonAppPicker];
 }
 

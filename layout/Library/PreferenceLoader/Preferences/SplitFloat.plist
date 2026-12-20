@@ -1,0 +1,8 @@
+{
+	entry = {
+		bundle = SplitFloatPrefs;
+		cell = PSLinkCell;
+		detail = SFRootListController;
+		label = SplitFloat;
+	};
+}
