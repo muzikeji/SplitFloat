@@ -11,7 +11,7 @@
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 @end
 
-static NSString *const kSFVersion = @"2.2.0";
+static NSString *const kSFVersion = @"2.3.0";
 
 static NSString *SFPrimaryPath(void) {
 #ifdef ROOTHIDE_BUILD
