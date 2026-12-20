@@ -1,5 +1,6 @@
 #import "SFFloatingWindow.h"
 #import "SFSceneHost.h"
+#import "SFSceneRegistry.h"
 #import "SFPreferences.h"
 #import "SFUtil.h"
 #import "SFConfig.h"
@@ -349,8 +350,15 @@
     [self toggleCollapsed];
 }
 
+// 「放大」= 交给 App 自己原生全屏显示，而不是把小窗撑到满屏
 - (void)handleExpandTap:(UIButton *)sender {
-    [self toggleFullscreen];
+    NSString *bundleIdentifier = self.appInfo.bundleIdentifier;
+    SFLog(@"%@ 请求切回原生显示", bundleIdentifier);
+    if (self.onOpenNative) {
+        self.onOpenNative(self);
+    } else {
+        [SFSceneRegistry openNatively:bundleIdentifier];
+    }
 }
 
 - (void)toggleCollapsed {
@@ -372,22 +380,9 @@
     [self layoutChrome];
 }
 
+// 兼容旧调用：现在「放大」一律走原生显示
 - (void)toggleFullscreen {
-    self.fullscreen = !self.fullscreen;
-
-    if (self.fullscreen) {
-        if (!self.collapsed) self.expandedFrame = self.frame;
-        CGRect screen = SFScreenBounds();
-        self.collapsed = NO;
-        self.frame = CGRectMake(0, 0, screen.size.width, screen.size.height);
-        _contentView.layer.cornerRadius = 0.0;
-        _shadowView.layer.cornerRadius = 0.0;
-    } else {
-        self.frame = self.expandedFrame;
-        _contentView.layer.cornerRadius = SFWindowCornerRadius;
-        _shadowView.layer.cornerRadius = SFWindowCornerRadius;
-    }
-    [self layoutChrome];
+    [self handleExpandTap:nil];
 }
 
 #pragma mark - 生命周期

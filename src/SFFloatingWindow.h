@@ -10,6 +10,8 @@
 
 @property (nonatomic, strong, readonly) SFAppInfo *appInfo;
 @property (nonatomic, copy) void (^onClose)(SFFloatingWindow *window);
+// 「放大」交给 App 原生全屏显示，由 manager 负责关窗 + 切 App
+@property (nonatomic, copy) void (^onOpenNative)(SFFloatingWindow *window);
 @property (nonatomic) CGFloat levelOffset;   // 由 manager 分配，保证新开的小窗压住旧的
 
 - (instancetype)initWithAppInfo:(SFAppInfo *)appInfo;

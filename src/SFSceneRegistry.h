@@ -13,6 +13,7 @@
 
 + (id)sceneForBundleIdentifier:(NSString *)bundleIdentifier;
 + (BOOL)hasSceneForBundleIdentifier:(NSString *)bundleIdentifier;
++ (BOOL)isRunning:(NSString *)bundleIdentifier;
 
 + (void)setScene:(id)scene foreground:(BOOL)foreground;
 
@@ -21,6 +22,7 @@
 
 + (BOOL)launchInBackground:(NSString *)bundleIdentifier;
 + (void)launchInForeground:(NSString *)bundleIdentifier;
++ (void)openNatively:(NSString *)bundleIdentifier;
 + (int)pidForBundleIdentifier:(NSString *)bundleIdentifier;
 
 + (void)acquireProcessAssertionForBundleIdentifier:(NSString *)bundleIdentifier;

@@ -22,7 +22,7 @@ typedef void (^SFSceneStartCompletion)(BOOL ok, NSString *message);
 - (instancetype)initWithBundleIdentifier:(NSString *)bundleIdentifier;
 
 - (void)startWithCompletion:(SFSceneStartCompletion)completion;
-- (void)refreshLayers;
+- (void)rebuildLayersIfNeeded;
 - (void)stop;
 
 @end

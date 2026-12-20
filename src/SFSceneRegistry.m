@@ -251,6 +251,60 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
     }
 }
 
+// App 进程是否在跑。只有跑着的 App 才有可宿主的 scene，
+// 没跑的不去拉起它（拉起会把用户当前界面顶掉）。
++ (BOOL)isRunning:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return NO;
+    Class controllerCls = NSClassFromString(@"SBApplicationController");
+    if (!controllerCls) return NO;
+    @try {
+        id controller = ((id (*)(id, SEL))objc_msgSend)(controllerCls, @selector(sharedInstance));
+        SEL selector = NSSelectorFromString(@"applicationWithBundleIdentifier:");
+        if (![controller respondsToSelector:selector]) return NO;
+        id app = ((id (*)(id, SEL, id))objc_msgSend)(controller, selector, bundleIdentifier);
+        if (!app) return NO;
+
+        if ([app respondsToSelector:@selector(processState)]) {
+            id state = ((id (*)(id, SEL))objc_msgSend)(app, @selector(processState));
+            if (state && [state respondsToSelector:@selector(isRunning)]) {
+                return ((BOOL (*)(id, SEL))objc_msgSend)(state, @selector(isRunning));
+            }
+        }
+        // 退而求其次：有非零 pid 就当在跑
+        if ([app respondsToSelector:@selector(pid)]) {
+            return ((int (*)(id, SEL))objc_msgSend)(app, @selector(pid)) > 0;
+        }
+    } @catch (NSException *e) {
+        SFLog(@"查询 %@ 运行状态异常: %@", bundleIdentifier, e.reason);
+    }
+    return NO;
+}
+
+// 把 App 切回原生全屏显示（小窗的「放大」就是这个语义）
++ (void)openNatively:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return;
+    @try {
+        SBSLaunchApplicationWithIdentifier((__bridge CFStringRef)bundleIdentifier, false);
+        SFLog(@"切回原生显示 %@", bundleIdentifier);
+        return;
+    } @catch (NSException *e) {
+        SFLog(@"原生启动异常: %@", e.reason);
+    }
+
+    @try {
+        Class workspaceCls = NSClassFromString(@"LSApplicationWorkspace");
+        if (workspaceCls) {
+            id workspace = ((id (*)(id, SEL))objc_msgSend)(workspaceCls, @selector(defaultWorkspace));
+            SEL selector = NSSelectorFromString(@"openApplicationWithBundleID:");
+            if ([workspace respondsToSelector:selector]) {
+                ((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, selector, bundleIdentifier);
+            }
+        }
+    } @catch (NSException *e) {
+        SFLog(@"LS 打开异常: %@", e.reason);
+    }
+}
+
 + (int)pidForBundleIdentifier:(NSString *)bundleIdentifier {
     Class controllerCls = NSClassFromString(@"SBApplicationController");
     if (!controllerCls) return 0;

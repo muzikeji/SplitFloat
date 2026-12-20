@@ -206,6 +206,15 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         }
     };
 
+    window.onOpenNative = ^(SFFloatingWindow *opening) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        NSString *bundleIdentifier = opening.appInfo.bundleIdentifier;
+        // 先把小窗收掉（释放图层宿主），再让 App 自己以原生全屏出现
+        [self closeFloatingWindowForBundleIdentifier:bundleIdentifier];
+        [SFSceneRegistry openNatively:bundleIdentifier];
+    };
+
     self.windows[info.bundleIdentifier] = window;
     [self.openOrder addObject:info.bundleIdentifier];
 

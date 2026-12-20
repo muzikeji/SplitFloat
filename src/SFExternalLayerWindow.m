@@ -29,30 +29,36 @@
     return window;
 }
 
-// 空白区域不拦截触摸，只让子视图（键盘按键、相机预览）接收
+// 空白区域不拦截触摸，只让子视图（键盘、相机预览）接收
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *view = [super hitTest:point withEvent:event];
     return (view == self) ? nil : view;
 }
 
-- (void)setHostView:(UIView *)hostView forKey:(NSString *)key {
-    if (!hostView || key.length == 0) return;
-    if (self.hostViews[key] == hostView) return;
+#pragma mark - 宿主管理
 
-    [self.hostViews[key] removeFromSuperview];
+- (void)addHostView:(UIView *)hostView owner:(NSString *)owner {
+    if (!hostView) return;
+    NSString *key = [NSString stringWithFormat:@"%@#%p", owner ?: @"-", hostView];
+    if (self.hostViews[key]) return;
+
+    hostView.frame = self.bounds;
+    hostView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.hostViews[key] = hostView;
-
     [self.rootViewController.view addSubview:hostView];
+
     self.hidden = NO;
-    SFLog(@"外部图层已挂载: %@ (%@)", key, NSStringFromClass([hostView class]));
+    SFLog(@"外部图层已挂载: %@ (%@)", owner, NSStringFromClass([hostView class]));
 }
 
-- (void)removeHostViewForKey:(NSString *)key {
-    if (key.length == 0) return;
-    UIView *view = self.hostViews[key];
-    if (!view) return;
-    [view removeFromSuperview];
-    [self.hostViews removeObjectForKey:key];
+- (void)removeAllForOwner:(NSString *)owner {
+    if (owner.length == 0) return;
+    NSString *prefix = [owner stringByAppendingString:@"#"];
+    for (NSString *key in self.hostViews.allKeys) {
+        if (![key hasPrefix:prefix]) continue;
+        [self.hostViews[key] removeFromSuperview];
+        [self.hostViews removeObjectForKey:key];
+    }
     if (self.hostViews.count == 0) self.hidden = YES;
 }
 
