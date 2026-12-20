@@ -2,8 +2,9 @@
 set -e
 # 安装后把偏好重置为默认值：确保右缘把手处于开启状态，
 # 避免「把手关了、手势又没生效」导致插件完全无法唤出。
-rm -f /var/mobile/Library/Preferences/com.muzikeji.splitfloat.plist
+rm -f /var/mobile/Library/Preferences/com.muzikeji.splitfloat.prefs.plist
 mkdir -p /var/mobile/Library/Caches
 echo "SplitFloat: 偏好已重置，右缘把手已恢复" > /var/mobile/Library/Caches/SplitFloat.install
 killall -9 cfprefsd 2>/dev/null || true
+killall -9 Preferences 2>/dev/null || true
 exit 0

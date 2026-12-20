@@ -200,10 +200,10 @@
     BOOL handle = [SFPreferences boolForKey:@"SFEnableEdgeHandle" fallback:YES];
     BOOL gesture = [SFPreferences boolForKey:@"SFEnableSummonGesture" fallback:YES];
     if (!handle && !gesture) {
-        SFLog(@"两个入口都关了，自动恢复右缘把手");
-        [SFPreferences setBool:YES forKey:@"SFEnableEdgeHandle"];
-        [[SFEdgeHandleWindow sharedHandle] applyPreferences];
+        SFLog(@"两个入口都关了，把手退化为小点保留入口");
+        SFFileLog(@"两个入口都关了：把手退化为 4pt 小点，仍可点击");
     }
+    [[SFEdgeHandleWindow sharedHandle] applyPreferences];
 }
 
 - (void)handleSummonGesture:(UITapGestureRecognizer *)gesture {

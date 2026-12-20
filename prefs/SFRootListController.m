@@ -1,57 +1,196 @@
 #import "SFRootListController.h"
-#import <Preferences/PSSpecifier.h>
-#import <Preferences/PSTableCell.h>
+#import "SFSettingsFile.h"
 #import <notify.h>
+#import <spawn.h>
+#import <signal.h>
+#import <sys/sysctl.h>
 
-static NSString *const kSFPreferencesDomain = @"com.muzikeji.splitfloat";
-static NSString *const kSFPreferencesChanged = @"com.muzikeji.splitfloat.prefschanged";
+// PSSpecifier 的 values / titleDictionary 是私有 ivar，plist 解析会自动填，
+// 代码建分段控件时必须显式调用这个运行时方法，否则分段控件不渲染。
+@interface PSSpecifier (SFSegment)
+- (void)setValues:(NSArray *)values titles:(NSArray *)titles;
+@end
+
+static NSString *const kSFVersion = @"1.8.0";
+
+static NSMutableDictionary *SFLoad(void) {
+    NSDictionary *disk = [NSDictionary dictionaryWithContentsOfFile:SF_SETTINGS_FILE];
+    return disk ? [disk mutableCopy] : [NSMutableDictionary dictionary];
+}
+
+static void SFSave(NSDictionary *settings) {
+    NSString *path = SF_SETTINGS_FILE;
+    [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent]
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:NULL];
+    [settings writeToFile:path atomically:YES];
+    notify_post(SF_SETTINGS_NOTIFY);
+}
+
+static void SFRespring(void) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    size_t size = 0;
+    if (sysctl(mib, 4, NULL, &size, NULL, 0) != 0) return;
+    struct kinfo_proc *procs = malloc(size);
+    if (!procs) return;
+    if (sysctl(mib, 4, procs, &size, NULL, 0) == 0) {
+        int count = (int)(size / sizeof(struct kinfo_proc));
+        for (int i = 0; i < count; i++) {
+            if (strncmp(procs[i].kp_proc.p_comm, "SpringBoard", MAXCOMLEN) == 0) {
+                kill(procs[i].kp_proc.p_pid, SIGKILL);
+                break;
+            }
+        }
+    }
+    free(procs);
+}
 
 @implementation SFRootListController
 
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        self.title = @"SplitFloat";
-    }
-    return self;
+- (UITableViewStyle)tableViewStyle {
+    return UITableViewStyleInsetGrouped;
 }
-
-#pragma mark - 读写偏好（固定写到一个域里，SpringBoard 侧同步读）
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
     NSString *key = specifier.properties[@"key"];
-    if (key.length == 0) return nil;
-
-    CFPreferencesAppSynchronize((__bridge CFStringRef)kSFPreferencesDomain);
-    CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
-                                                        (__bridge CFStringRef)kSFPreferencesDomain);
-    if (value) return (__bridge_transfer id)value;
-
-    return specifier.properties[@"default"];
+    id value = SFLoad()[key];
+    return value ?: specifier.properties[@"default"];
 }
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
     NSString *key = specifier.properties[@"key"];
     if (key.length == 0) return;
-
-    CFPreferencesSetAppValue((__bridge CFStringRef)key,
-                             (__bridge CFTypeRef)value,
-                             (__bridge CFStringRef)kSFPreferencesDomain);
-    CFPreferencesAppSynchronize((__bridge CFStringRef)kSFPreferencesDomain);
-
-    notify_post(kSFPreferencesChanged.UTF8String);
+    NSMutableDictionary *settings = SFLoad();
+    if (value) {
+        settings[key] = value;
+    } else {
+        [settings removeObjectForKey:key];
+    }
+    SFSave(settings);
 }
 
-#pragma mark - 重载 / 恢复默认
+#pragma mark - 构造界面
 
-- (void)reloadSpecifiers {
-    [super reloadSpecifiers];
+- (PSSpecifier *)group:(NSString *)title footer:(NSString *)footer {
+    PSSpecifier *group = [PSSpecifier groupSpecifierWithName:title];
+    if (footer.length) [group setProperty:footer forKey:@"footerText"];
+    return group;
 }
 
-- (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];
-    // 让 SpringBoard 侧立刻重新读一遍
-    notify_post(kSFPreferencesChanged.UTF8String);
+- (PSSpecifier *)switchRow:(NSString *)title key:(NSString *)key fallback:(BOOL)fallback {
+    PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title
+                                                      target:self
+                                                         set:@selector(setPreferenceValue:specifier:)
+                                                         get:@selector(readPreferenceValue:)
+                                                      detail:nil
+                                                        cell:PSSwitchCell
+                                                        edit:nil];
+    [spec setProperty:key forKey:@"key"];
+    [spec setProperty:@(fallback) forKey:@"default"];
+    return spec;
+}
+
+- (PSSpecifier *)sliderRow:(NSString *)title
+                       key:(NSString *)key
+                  fallback:(double)fallback
+                       min:(double)min
+                       max:(double)max
+                  interval:(double)interval {
+    PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title
+                                                      target:self
+                                                         set:@selector(setPreferenceValue:specifier:)
+                                                         get:@selector(readPreferenceValue:)
+                                                      detail:nil
+                                                        cell:PSSliderCell
+                                                        edit:nil];
+    [spec setProperty:key forKey:@"key"];
+    [spec setProperty:@(fallback) forKey:@"default"];
+    [spec setProperty:@(min) forKey:@"min"];
+    [spec setProperty:@(max) forKey:@"max"];
+    [spec setProperty:@(interval) forKey:@"interval"];
+    [spec setProperty:@YES forKey:@"showValue"];
+    return spec;
+}
+
+- (PSSpecifier *)segmentRow:(NSString *)title
+                       key:(NSString *)key
+                    values:(NSArray *)values
+                    titles:(NSArray *)titles
+                  fallback:(id)fallback {
+    PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title
+                                                      target:self
+                                                         set:@selector(setPreferenceValue:specifier:)
+                                                         get:@selector(readPreferenceValue:)
+                                                      detail:nil
+                                                        cell:PSSegmentCell
+                                                        edit:nil];
+    [spec setProperty:key forKey:@"key"];
+    [spec setProperty:fallback forKey:@"default"];
+    [spec setValues:values titles:titles];
+    return spec;
+}
+
+- (PSSpecifier *)buttonRow:(NSString *)title detail:(NSString *)detail action:(SEL)action {
+    PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title
+                                                      target:self
+                                                         set:nil
+                                                         get:nil
+                                                      detail:nil
+                                                        cell:PSButtonCell
+                                                        edit:nil];
+    [spec setProperty:NSStringFromSelector(action) forKey:@"actionSelector"];
+    [spec setButtonAction:action];
+    if (detail.length) [spec setProperty:detail forKey:@"subtitle"];
+    return spec;
+}
+
+- (NSArray *)specifiers {
+    if (!_specifiers) {
+        NSMutableArray *specs = [NSMutableArray array];
+
+        [specs addObject:[self group:@"唤出方式"
+                              footer:@"把手和手势至少留一个：把手关掉时会变成一个几乎看不见的小点，仍然可以点开。改完立即生效。"]];
+        [specs addObject:[self switchRow:@"右缘把手" key:@"SFEnableEdgeHandle" fallback:YES]];
+        [specs addObject:[self sliderRow:@"把手透明度" key:@"SFEdgeHandleAlpha"
+                                fallback:0.35 min:0.05 max:1.0 interval:0.05]];
+        [specs addObject:[self switchRow:@"桌面多指双击" key:@"SFEnableSummonGesture" fallback:YES]];
+        [specs addObject:[self segmentRow:@"手指数" key:@"SFSummonTouchCount"
+                                   values:@[@2, @3, @4]
+                                   titles:@[@"两指", @"三指", @"四指"]
+                                 fallback:@3]];
+
+        [specs addObject:[self group:@"小窗尺寸" footer:@"只影响之后新打开的小窗，已有小窗拖右下角即可改大小。"]];
+        [specs addObject:[self sliderRow:@"宽度占屏比" key:@"SFWindowWidthRatio"
+                                fallback:0.62 min:0.3 max:0.95 interval:0.01]];
+        [specs addObject:[self sliderRow:@"高度占屏比" key:@"SFWindowHeightRatio"
+                                fallback:0.46 min:0.25 max:0.95 interval:0.01]];
+
+        [specs addObject:[self group:@"窗口行为"
+                              footer:@"键盘 / 相机走独立高层级窗口，小窗里才能正常打字和扫码。"]];
+        [specs addObject:[self switchRow:@"键盘 / 相机独立图层" key:@"SFEnableExternalLayerWindow" fallback:YES]];
+        [specs addObject:[self switchRow:@"小窗压过系统弹窗" key:@"SFHighWindowLevel" fallback:YES]];
+        [specs addObject:[self switchRow:@"关闭小窗时结束 App" key:@"SFKillAppOnClose" fallback:NO]];
+
+        [specs addObject:[self group:@"维护"
+                              footer:[NSString stringWithFormat:@"SplitFloat %@ · 设置写在同一份 plist，插件实时读取\n日志：/var/mobile/Library/Caches/SplitFloat.log", kSFVersion]]];
+        [specs addObject:[self buttonRow:@"恢复默认值" detail:nil action:@selector(resetSettings)]];
+        [specs addObject:[self buttonRow:@"注销 SpringBoard" detail:@"改完唤起方式后建议注销一次" action:@selector(respringDevice)]];
+
+        _specifiers = specs;
+    }
+    return _specifiers;
+}
+
+- (void)resetSettings {
+    [[NSFileManager defaultManager] removeItemAtPath:SF_SETTINGS_FILE error:NULL];
+    notify_post(SF_SETTINGS_NOTIFY);
+    _specifiers = nil;
+    [self reloadSpecifiers];
+}
+
+- (void)respringDevice {
+    SFRespring();
 }
 
 @end

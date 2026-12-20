@@ -1,18 +1,53 @@
 #import "SFPreferences.h"
 #import "SFConfig.h"
 #import <notify.h>
+#import "SFSettingsFile.h"
 
 NSString *const SFPreferencesDomain = @"com.muzikeji.splitfloat";
 NSString *const SFPreferencesChangedNotification = @"com.muzikeji.splitfloat.prefschanged";
 
+@interface SFPreferences (Storage)
++ (NSMutableDictionary *)settingsDictionary;
++ (void)flushSettings:(NSDictionary *)settings;
+@end
+
 @implementation SFPreferences
+
++ (NSMutableDictionary *)settingsDictionary {
+    static NSMutableDictionary *cache = nil;
+    static NSTimeInterval cacheStamp = 0;
+    NSString *path = SF_SETTINGS_FILE;
+    NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL];
+    NSTimeInterval stamp = attrs ? [[attrs fileModificationDate] timeIntervalSince1970] : 0;
+    if (cache && stamp == cacheStamp) return cache;
+
+    NSDictionary *disk = [NSDictionary dictionaryWithContentsOfFile:path];
+    cache = disk ? [disk mutableCopy] : [NSMutableDictionary dictionary];
+    cacheStamp = stamp;
+    return cache;
+}
+
++ (void)flushSettings:(NSDictionary *)settings {
+    NSString *path = SF_SETTINGS_FILE;
+    [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent]
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:NULL];
+    [settings writeToFile:path atomically:YES];
+    NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL];
+    (void)attrs;
+}
 
 + (id)valueForKey:(NSString *)key {
     if (key.length == 0) return nil;
+    id value = [self settingsDictionary][key];
+    if (value) return value;
+
+    // 兼容旧版本写在 CFPreferences 里的值
     CFPreferencesAppSynchronize((__bridge CFStringRef)SFPreferencesDomain);
-    CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
-                                                        (__bridge CFStringRef)SFPreferencesDomain);
-    return (__bridge_transfer id)value;
+    CFPropertyListRef legacy = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
+                                                         (__bridge CFStringRef)SFPreferencesDomain);
+    return (__bridge_transfer id)legacy;
 }
 
 + (CGFloat)floatForKey:(NSString *)key fallback:(CGFloat)fallback {
@@ -35,36 +70,34 @@ NSString *const SFPreferencesChangedNotification = @"com.muzikeji.splitfloat.pre
 
 + (void)setValue:(id)value forKey:(NSString *)key {
     if (key.length == 0) return;
-    CFPreferencesSetAppValue((__bridge CFStringRef)key,
-                             (__bridge CFPropertyListRef)value,
-                             (__bridge CFStringRef)SFPreferencesDomain);
-    CFPreferencesAppSynchronize((__bridge CFStringRef)SFPreferencesDomain);
+    NSMutableDictionary *settings = [self settingsDictionary];
+    if (value) {
+        settings[key] = value;
+    } else {
+        [settings removeObjectForKey:key];
+    }
+    [self flushSettings:settings];
 }
 
 + (void)setBool:(BOOL)value forKey:(NSString *)key {
     [self setValue:@(value) forKey:key];
-    notify_post(SFPreferencesChangedNotification.UTF8String);
+    notify_post(SF_SETTINGS_NOTIFY);
 }
 
 + (void)setFloat:(CGFloat)value forKey:(NSString *)key {
     [self setValue:@((double)value) forKey:key];
-    notify_post(SFPreferencesChangedNotification.UTF8String);
+    notify_post(SF_SETTINGS_NOTIFY);
 }
 
 + (void)setInteger:(NSInteger)value forKey:(NSString *)key {
-    CFPreferencesSetAppValue((__bridge CFStringRef)key,
-                             (__bridge CFNumberRef)@(value),
-                             (__bridge CFStringRef)SFPreferencesDomain);
-    CFPreferencesAppSynchronize((__bridge CFStringRef)SFPreferencesDomain);
-    notify_post(SFPreferencesChangedNotification.UTF8String);
+    [self setValue:@(value) forKey:key];
+    notify_post(SF_SETTINGS_NOTIFY);
 }
 
 + (void)removeValueForKey:(NSString *)key {
     if (key.length == 0) return;
-    CFPreferencesSetAppValue((__bridge CFStringRef)key, NULL,
-                             (__bridge CFStringRef)SFPreferencesDomain);
-    CFPreferencesAppSynchronize((__bridge CFStringRef)SFPreferencesDomain);
-    notify_post(SFPreferencesChangedNotification.UTF8String);
+    [self setValue:nil forKey:key];
+    notify_post(SF_SETTINGS_NOTIFY);
 }
 
 + (void)startObservingChanges:(void (^)(void))handler {

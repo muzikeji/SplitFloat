@@ -97,9 +97,24 @@
 - (void)applyPreferences {
     BOOL enabled = [SFPreferences boolForKey:@"SFEnableEdgeHandle" fallback:SFEnableEdgeHandle];
     CGFloat alpha = [SFPreferences floatForKey:@"SFEdgeHandleAlpha" fallback:SFEdgeHandleAlpha];
+    alpha = MAX(0.05, MIN(alpha, 1.0));
 
-    self.hidden = !enabled;
-    self.alpha = MAX(0.05, MIN(alpha, 1.0));
+    // 关掉把手不等于彻底消失：缩成一个小点，触摸区仍然是 44pt，
+    // 这样即使手势失效也不会把自己锁在外面。
+    CGFloat width = enabled ? SFEdgeHandleWidth : 4.0;
+    CGFloat height = enabled ? SFEdgeHandleHeight : 26.0;
+    CGFloat hitWidth = self.bounds.size.width;
+
+    self.hidden = NO;
+    self.alpha = enabled ? alpha : 0.22;
+
+    self.pill.frame = CGRectMake(hitWidth - width - SFEdgeHandleRightInset,
+                                 (self.bounds.size.height - height) / 2.0,
+                                 width,
+                                 height);
+    self.pill.layer.cornerRadius = width / 2.0;
+    UIImageView *glyph = [self.pill viewWithTag:2001];
+    glyph.hidden = !enabled;
 }
 
 - (void)uninstall {
