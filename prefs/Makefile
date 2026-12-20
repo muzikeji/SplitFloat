@@ -8,7 +8,7 @@ BUNDLE_NAME = SplitFloatPrefs
 SplitFloatPrefs_FILES = SFRootListController.m
 SplitFloatPrefs_INSTALL_PATH = /Library/PreferenceBundles
 SplitFloatPrefs_FRAMEWORKS = UIKit Foundation
-SplitFloatPrefs_CFLAGS = -fobjc-arc -w -I..
+SplitFloatPrefs_CFLAGS = -fobjc-arc -w -I.. -I../src
 SplitFloatPrefs_LDFLAGS = -undefined dynamic_lookup
 
 ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
