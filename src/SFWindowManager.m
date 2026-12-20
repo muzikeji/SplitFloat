@@ -19,11 +19,19 @@
 @property (nonatomic, strong) NSHashTable<UIView *> *summonViews;
 @property (nonatomic, strong) NSMutableArray<UIGestureRecognizer *> *summonGestures;
 @property (nonatomic) BOOL started;
+
+// 全局多指点击检测（不依赖任何视图，命令行/手势失效时的兜底）
+@property (nonatomic) NSTimeInterval lastSummonTapTime;
+@property (nonatomic) CGPoint summonStartCentroid;
+@property (nonatomic) NSInteger summonDownCount;
+@property (nonatomic) NSInteger summonPeakCount;
+@property (nonatomic) CGPoint summonLastCentroid;
 @end
 
 @interface SFWindowManager ()
 - (void)installSummonGestureOnView:(UIView *)view;
 - (void)rebuildSummonGestures;
+- (void)ensureUsableEntryPoint;
 - (UIWindowLevel)stackBaseLevel;
 @end
 
@@ -58,6 +66,7 @@
     SFLog(@"加载完成，等待 SpringBoard 就绪");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
+        [self ensureUsableEntryPoint];
         [[SFEdgeHandleWindow sharedHandle] install];
 
         // 也可以挂在 SpringBoard 主窗口上，桌面任意位置都能唤出
@@ -68,6 +77,7 @@
         [SFPreferences startObservingChanges:^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
+            [self ensureUsableEntryPoint];
             [[SFEdgeHandleWindow sharedHandle] applyPreferences];
             [self rebuildSummonGestures];
             [self restack];
@@ -109,6 +119,84 @@
 
     for (UIView *view in self.summonViews.allObjects) {
         [self installSummonGestureOnView:view];
+    }
+}
+
+#pragma mark - 全局多指点击检测
+
+// 挂在 UIApplication sendEvent: 上，即使桌面视图被重建、手势被系统吞掉也能用
+- (void)handleGlobalEvent:(UIEvent *)event {
+    if (event.type != UIEventTypeTouches) return;
+    if (![SFPreferences boolForKey:@"SFEnableSummonGesture" fallback:YES]) return;
+
+    NSInteger fingers = [SFPreferences integerForKey:@"SFSummonTouchCount"
+                                            fallback:(NSInteger)SFSummonTouchCount];
+    fingers = MAX(2, MIN(fingers, 5));
+
+    NSInteger down = 0;
+    CGPoint centroid = CGPointZero;
+    for (UITouch *touch in [event allTouches]) {
+        switch (touch.phase) {
+            case UITouchPhaseBegan:
+            case UITouchPhaseMoved:
+            case UITouchPhaseStationary: {
+                CGPoint point = [touch locationInView:nil];
+                centroid.x += point.x;
+                centroid.y += point.y;
+                down++;
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    if (down > 0) {
+        centroid.x /= down;
+        centroid.y /= down;
+
+        if (self.summonDownCount == 0) {
+            // 一组手指刚按下
+            self.summonStartCentroid = centroid;
+            self.summonPeakCount = 0;
+        }
+        if (down > self.summonPeakCount) self.summonPeakCount = down;
+        self.summonDownCount = down;
+        self.summonLastCentroid = centroid;
+        return;
+    }
+
+    // 全部抬起：判断这一组是不是「原地多指点击」
+    if (self.summonDownCount == 0) return;
+    NSInteger peak = self.summonPeakCount;
+    CGPoint endPoint = (centroid.x == 0 && centroid.y == 0) ? self.summonLastCentroid : centroid;
+    CGFloat moved = hypot(endPoint.x - self.summonStartCentroid.x,
+                          endPoint.y - self.summonStartCentroid.y);
+    self.summonDownCount = 0;
+    self.summonPeakCount = 0;
+
+    if (peak != fingers || moved > 40.0) {
+        self.lastSummonTapTime = 0;
+        return;
+    }
+
+    NSTimeInterval now = CACurrentMediaTime();
+    if (self.lastSummonTapTime > 0 && (now - self.lastSummonTapTime) < 0.6) {
+        self.lastSummonTapTime = 0;
+        SFLog(@"全局手势唤出（%ld 指双击）", (long)fingers);
+        [self summonAppPicker];
+    } else {
+        self.lastSummonTapTime = now;
+    }
+}
+
+- (void)ensureUsableEntryPoint {
+    BOOL handle = [SFPreferences boolForKey:@"SFEnableEdgeHandle" fallback:YES];
+    BOOL gesture = [SFPreferences boolForKey:@"SFEnableSummonGesture" fallback:YES];
+    if (!handle && !gesture) {
+        SFLog(@"两个入口都关了，自动恢复右缘把手");
+        [SFPreferences setBool:YES forKey:@"SFEnableEdgeHandle"];
+        [[SFEdgeHandleWindow sharedHandle] applyPreferences];
     }
 }
 

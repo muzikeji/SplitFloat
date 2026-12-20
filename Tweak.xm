@@ -77,9 +77,25 @@
 
 %end
 
+// 全局多指双击唤出：不依赖桌面视图，手势/把手失效时仍能进
+%hook UIApplication
+
+- (void)sendEvent:(UIEvent *)event {
+    @try {
+        if (event.type == UIEventTypeTouches) {
+            [[SFWindowManager sharedInstance] handleGlobalEvent:event];
+        }
+    } @catch (NSException *e) {
+        // 绝不影响事件分发
+    }
+    %orig;
+}
+
+%end
+
 %ctor {
     @autoreleasepool {
         [SFSceneRegistry markHooksInstalled];
-        SFLog(@"SplitFloat 1.6.0 注入 SpringBoard（场景保活已启用）");
+        SFLog(@"SplitFloat 1.6.1 注入 SpringBoard（场景保活 + 全局唤出）");
     }
 }
