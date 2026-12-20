@@ -9,7 +9,7 @@
 #   make package install
 
 export ARCHS = arm64 arm64e
-export TARGET = iphone:clang:15.5:15.0
+export TARGET = iphone:clang:latest:15.0
 export THEOS_PACKAGE_SCHEME = roothide
 
 INSTALL_TARGET_PROCESSES = SpringBoard
