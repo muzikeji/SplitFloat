@@ -115,11 +115,13 @@
         }
 
         case UIGestureRecognizerStateEnded:
-        case UIGestureRecognizerStateCancelled:
+        case UIGestureRecognizerStateCancelled: {
+            // 花括号不能省：case 里出现强捕获 block 时，跳过声明会导致编译错误
             [UIView animateWithDuration:0.25 animations:^{
                 self.alpha = SFEdgeHandleAlpha;
             }];
             break;
+        }
 
         default:
             break;
