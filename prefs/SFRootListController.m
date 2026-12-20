@@ -1,4 +1,6 @@
 #import "SFRootListController.h"
+#import <Preferences/PSSpecifier.h>
+#import <Preferences/PSTableCell.h>
 #import <notify.h>
 
 static NSString *const kSFPreferencesDomain = @"com.muzikeji.splitfloat";
