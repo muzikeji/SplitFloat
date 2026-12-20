@@ -1,0 +1,9 @@
+Package: com.muzikeji.splitfloat
+Name: SplitFloat
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: iOS 16/17 悬浮窗（小窗）插件：在 SpringBoard 内以独立 FBScene 托管第三方 App，支持拖动、缩放、收起、边缘吸附与多应用同时小窗。
+Maintainer: SplitFloat
+Author: SplitFloat
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000), firmware (>= 15.0)

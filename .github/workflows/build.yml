@@ -1,0 +1,70 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Theos build (roothide)
+    runs-on: macos-14
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          brew install ldid xz || true
+          ldid -v || true
+
+      - name: Set up Theos
+        run: |
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$RUNNER_TEMP/theos"
+          echo "THEOS=$RUNNER_TEMP/theos" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/theos/bin" >> "$GITHUB_PATH"
+          echo "--- package schemes ---"
+          ls "$RUNNER_TEMP/theos/makefiles/package/" || true
+          echo "--- iphoneos sdk ---"
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Build deb
+        run: |
+          make clean || true
+          make package FINALPACKAGE=1
+
+      - name: Inspect deb
+        run: |
+          ls -lh packages
+          ar t packages/*.deb || true
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SplitFloat-deb
+          path: packages/*.deb
+          if-no-files-found: error
+
+  release:
+    name: Attach deb to release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: SplitFloat-deb
+          path: dist
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.deb
+          generate_release_notes: true

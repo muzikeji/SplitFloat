@@ -1,0 +1,23 @@
+//
+//  SFUtil.h
+//  几个到处都要用的小工具。
+//
+
+#import <UIKit/UIKit.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// 当前前台的 UIWindowScene（拿不到就返回任意一个）
+UIWindowScene *SFActiveWindowScene(void);
+
+// 一个「不会随小窗移动」的参考视图，拖拽手势用它算位移，否则窗口一动坐标系也跟着动
+UIView *SFFixedReferenceView(void);
+
+CGRect  SFScreenBounds(void);
+CGFloat SFTopInset(void);
+
+#ifdef __cplusplus
+}
+#endif

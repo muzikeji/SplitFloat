@@ -1,0 +1,47 @@
+//
+//  SFConfig.h
+//  所有可调参数集中在这里，改完重新 make package 即可，无需碰业务代码。
+//
+
+#ifndef SFConfig_h
+#define SFConfig_h
+
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+
+#define SFLog(fmt, ...) NSLog((@"[SplitFloat] " fmt), ##__VA_ARGS__)
+
+// MARK: - 窗口层级
+// 必须高于普通 App 窗口（0）与状态栏（1000）。这里取一个远高于系统 alert 的值，
+// 保证小窗永远浮在最上层；如果需要被系统弹窗压住，把它改小即可。
+static const UIWindowLevel SFWindowLevelBase   = 9000000.0;
+static const UIWindowLevel SFWindowLevelPicker = 9100000.0;
+static const UIWindowLevel SFWindowLevelHandle = 9050000.0;
+
+// MARK: - 小窗默认几何
+static const CGFloat SFWindowWidthRatio  = 0.62;   // 相对屏幕宽度
+static const CGFloat SFWindowHeightRatio = 0.46;   // 相对屏幕高度
+static const CGFloat SFWindowMinWidth    = 160.0;
+static const CGFloat SFWindowMinHeight   = 200.0;
+static const CGFloat SFWindowCornerRadius = 24.0;
+static const CGFloat SFTitleBarHeight    = 32.0;
+static const CGFloat SFResizeHandleSize  = 26.0;
+static const CGFloat SFSnapThreshold     = 28.0;   // 松手后吸附边缘的距离阈值
+static const CGFloat SFCascadeOffset     = 24.0;   // 多个小窗依次错开的偏移
+
+// MARK: - 唤起手势（桌面三指双击）
+static const NSUInteger SFSummonTapCount   = 2;
+static const NSUInteger SFSummonTouchCount = 3;
+
+// MARK: - 侧边小把手（App 内也能唤出选择器）
+static const BOOL    SFEnableEdgeHandle        = YES;
+static const CGFloat SFEdgeHandleWidth         = 14.0;
+static const CGFloat SFEdgeHandleHeight        = 76.0;
+static const CGFloat SFEdgeHandleRightInset    = 0.0;
+static const CGFloat SFEdgeHandleAlpha         = 0.35;
+
+// MARK: - 场景
+// 冷启动时先以「挂起态」拉起 App，等进程起来再建场景，最多等这么多轮（每轮 150ms）
+static const NSUInteger SFWarmLaunchMaxAttempts = 16;
+
+#endif /* SFConfig_h */

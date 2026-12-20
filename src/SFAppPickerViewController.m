@@ -1,0 +1,223 @@
+#import "SFAppPickerViewController.h"
+#import <dispatch/dispatch.h>
+#import "SFAppListProvider.h"
+#import "SFUtil.h"
+#import "SFConfig.h"
+
+static NSString *const SFAppCellIdentifier = @"SFAppCell";
+
+#pragma mark - 单元格
+
+@interface SFAppCell : UITableViewCell
+@property (nonatomic, strong) UIImageView *appIconView;
+@property (nonatomic, strong) UILabel *nameLabel;
+@property (nonatomic, strong) UILabel *identifierLabel;
+@end
+
+@implementation SFAppCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (!self) return nil;
+
+    self.backgroundColor = [UIColor clearColor];
+    self.selectionStyle = UITableViewCellSelectionStyleDefault;
+    self.separatorInset = UIEdgeInsetsMake(0, 62, 0, 16);
+
+    UIView *selected = [[UIView alloc] init];
+    selected.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    self.selectedBackgroundView = selected;
+
+    _appIconView = [[UIImageView alloc] init];
+    _appIconView.contentMode = UIViewContentModeScaleAspectFit;
+    _appIconView.layer.cornerRadius = 9.0;
+    _appIconView.layer.masksToBounds = YES;
+    _appIconView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    [self.contentView addSubview:_appIconView];
+
+    _nameLabel = [[UILabel alloc] init];
+    _nameLabel.textColor = [UIColor colorWithWhite:0.96 alpha:1.0];
+    _nameLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
+    [self.contentView addSubview:_nameLabel];
+
+    _identifierLabel = [[UILabel alloc] init];
+    _identifierLabel.textColor = [UIColor colorWithWhite:0.6 alpha:1.0];
+    _identifierLabel.font = [UIFont systemFontOfSize:10.5];
+    _identifierLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [self.contentView addSubview:_identifierLabel];
+
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat height = self.contentView.bounds.size.height;
+    _appIconView.frame = CGRectMake(14, (height - 40) / 2, 40, 40);
+    CGFloat textX = 62;
+    CGFloat textWidth = self.contentView.bounds.size.width - textX - 16;
+    _nameLabel.frame = CGRectMake(textX, height / 2 - 18, textWidth, 20);
+    _identifierLabel.frame = CGRectMake(textX, height / 2 + 2, textWidth, 14);
+}
+
+@end
+
+#pragma mark - 选择器
+
+@interface SFAppPickerViewController () <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
+@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) UISearchBar *searchBar;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) NSArray<SFAppInfo *> *allApps;
+@property (nonatomic, strong) NSArray<SFAppInfo *> *filteredApps;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, UIImage *> *iconCache;
+@end
+
+@implementation SFAppPickerViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+
+    self.view.backgroundColor = [UIColor clearColor];
+    _iconCache = [NSMutableDictionary dictionary];
+
+    [self buildBackground];
+    [self buildHeader];
+    [self buildSearchBar];
+    [self buildTableView];
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray<SFAppInfo *> *apps = [SFAppListProvider allUserApps];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.allApps = apps;
+            self.filteredApps = apps;
+            [self.tableView reloadData];
+            SFLog(@"可小窗 App 共 %lu 个", (unsigned long)apps.count);
+        });
+    });
+}
+
+- (void)buildBackground {
+    UIVisualEffectView *blur =
+        [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
+    blur.frame = self.view.bounds;
+    blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:blur];
+
+    UIView *dim = [[UIView alloc] initWithFrame:self.view.bounds];
+    dim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
+    dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:dim];
+}
+
+- (void)buildHeader {
+    CGFloat top = SFTopInset();
+    _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, top + 12, self.view.bounds.size.width - 100, 28)];
+    _titleLabel.text = @"小窗运行";
+    _titleLabel.textColor = [UIColor whiteColor];
+    _titleLabel.font = [UIFont systemFontOfSize:22.0 weight:UIFontWeightBold];
+    [self.view addSubview:_titleLabel];
+
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    close.frame = CGRectMake(self.view.bounds.size.width - 46, top + 12, 32, 32);
+    [close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];
+    close.tintColor = [UIColor colorWithWhite:1.0 alpha:0.6];
+    close.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [close addTarget:self action:@selector(handleClose) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:close];
+}
+
+- (void)buildSearchBar {
+    CGFloat top = SFTopInset() + 48;
+    _searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(12, top, self.view.bounds.size.width - 24, 40)];
+    _searchBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    _searchBar.delegate = self;
+    _searchBar.placeholder = @"搜索 App";
+    _searchBar.searchBarStyle = UISearchBarStyleMinimal;
+    _searchBar.barStyle = UIBarStyleBlack;
+    _searchBar.tintColor = [UIColor whiteColor];
+    [self.view addSubview:_searchBar];
+}
+
+- (void)buildTableView {
+    CGFloat top = SFTopInset() + 92;
+    _tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, top,
+                                                               self.view.bounds.size.width,
+                                                               self.view.bounds.size.height - top)
+                                              style:UITableViewStylePlain];
+    _tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _tableView.backgroundColor = [UIColor clearColor];
+    _tableView.separatorColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    _tableView.dataSource = self;
+    _tableView.delegate = self;
+    _tableView.rowHeight = 60;
+    _tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    [_tableView registerClass:[SFAppCell class] forCellReuseIdentifier:SFAppCellIdentifier];
+    [self.view addSubview:_tableView];
+}
+
+- (void)handleClose {
+    if (self.onDismiss) self.onDismiss();
+}
+
+#pragma mark - 搜索
+
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    if (searchText.length == 0) {
+        self.filteredApps = self.allApps;
+    } else {
+        NSPredicate *predicate = [NSPredicate predicateWithBlock:^BOOL(SFAppInfo *info, NSDictionary *bindings) {
+            return [info.displayName localizedCaseInsensitiveContainsString:searchText] ||
+                   [info.bundleIdentifier localizedCaseInsensitiveContainsString:searchText];
+        }];
+        self.filteredApps = [self.allApps filteredArrayUsingPredicate:predicate];
+    }
+    [self.tableView reloadData];
+}
+
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+    [searchBar resignFirstResponder];
+}
+
+#pragma mark - UITableView
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return self.filteredApps.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    SFAppCell *cell = [tableView dequeueReusableCellWithIdentifier:SFAppCellIdentifier forIndexPath:indexPath];
+    SFAppInfo *info = self.filteredApps[indexPath.row];
+
+    cell.nameLabel.text = info.displayName;
+    cell.identifierLabel.text = info.bundleIdentifier;
+
+    UIImage *cached = self.iconCache[info.bundleIdentifier];
+    if (cached) {
+        cell.appIconView.image = cached;
+    } else {
+        cell.appIconView.image = nil;
+        NSString *bid = info.bundleIdentifier;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            UIImage *icon = [SFAppInfo iconForBundleIdentifier:bid];
+            if (!icon) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.iconCache[bid] = icon;
+                // 列表可能在取图期间被搜索结果刷新，拿当前可见 cell 直接替换更安全
+                if (indexPath.row < (NSInteger)self.filteredApps.count) {
+                    SFAppCell *visibleCell = (SFAppCell *)[tableView cellForRowAtIndexPath:indexPath];
+                    if (visibleCell) visibleCell.appIconView.image = icon;
+                }
+            });
+        });
+    }
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    SFAppInfo *info = self.filteredApps[indexPath.row];
+    [SFAppListProvider rememberBundleIdentifier:info.bundleIdentifier];
+    if (self.onSelect) self.onSelect(info);
+}
+
+@end
