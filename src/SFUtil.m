@@ -13,8 +13,17 @@ UIWindowScene *SFActiveWindowScene(void) {
     return fallback;
 }
 
+NSArray<UIWindow *> *SFAllWindows(void) {
+    NSMutableArray<UIWindow *> *windows = [NSMutableArray array];
+    for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        [windows addObjectsFromArray:((UIWindowScene *)scene).windows];
+    }
+    return windows;
+}
+
 UIView *SFFixedReferenceView(void) {
-    NSArray<UIWindow *> *windows = [UIApplication sharedApplication].windows;
+    NSArray<UIWindow *> *windows = SFAllWindows();
     UIView *best = nil;
     CGFloat lowestLevel = CGFLOAT_MAX;
 

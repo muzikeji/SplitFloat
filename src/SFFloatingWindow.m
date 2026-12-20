@@ -438,7 +438,7 @@
     self.hidden = NO;
     // manager 会在需要时统一重排层级，这里先把自己抬到当前最高
     UIWindow *highest = nil;
-    for (UIWindow *window in [UIApplication sharedApplication].windows) {
+    for (UIWindow *window in SFAllWindows()) {
         if (window == self) continue;
         if ([window isKindOfClass:[SFFloatingWindow class]] && window.windowLevel >= self.windowLevel) {
             highest = window;

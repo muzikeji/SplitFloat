@@ -15,6 +15,9 @@ UIWindowScene *SFActiveWindowScene(void);
 // 一个「不会随小窗移动」的参考视图，拖拽手势用它算位移，否则窗口一动坐标系也跟着动
 UIView *SFFixedReferenceView(void);
 
+// 所有 UIWindowScene 里的窗口（UIApplication.windows 在 iOS 15 起被弃用）
+NSArray<UIWindow *> *SFAllWindows(void);
+
 CGRect  SFScreenBounds(void);
 CGFloat SFTopInset(void);
 
