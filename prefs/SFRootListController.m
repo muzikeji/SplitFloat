@@ -4,6 +4,8 @@
 #import <spawn.h>
 #import <signal.h>
 #import <sys/sysctl.h>
+#import <dlfcn.h>
+#import <UIKit/UIKit.h>
 
 // PSSpecifier 的 values / titleDictionary 是私有 ivar，plist 解析会自动填，
 // 代码建分段控件时必须显式调用这个运行时方法，否则分段控件不渲染。
@@ -11,7 +13,7 @@
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 @end
 
-static NSString *const kSFVersion = @"2.5.0";
+static NSString *const kSFVersion = @"2.6.0";
 
 // 在设置里直接做自检：设置面板本身能加载（说明 bundle 没问题），
 // 那就让它替我们去查「插件本体到底有没有被 SpringBoard 加载」。
@@ -61,16 +63,40 @@ static NSString *SFBundleDiagnosis(void) {
         NSString *jbLink = [dl stringByAppendingPathComponent:@".jbroot"];
         NSString *linkTarget = [fm destinationOfSymbolicLinkAtPath:jbLink error:NULL];
         NSString *substrate = [root stringByAppendingPathComponent:@"usr/lib/libsubstrate.dylib"];
-        [lines addObject:[NSString stringWithFormat:@"%@：dylib 有 / .jbroot %@ / substrate %@",
+        [lines addObject:[NSString stringWithFormat:@"%@：dylib 有 / .jbroot %@ → %@ / substrate %@",
                           [root isEqualToString:@"/"] ? @"真实根" : [root lastPathComponent],
                           linkTarget ? @"有" : @"无",
+                          linkTarget ?: @"?",
                           [fm fileExistsAtPath:substrate] ? @"有" : @"无"]];
+
+        // 同目录里还有哪些 tweak？如果只有我们一个，说明这不是系统扫的目录
+        NSArray *siblings = [fm contentsOfDirectoryAtPath:dl error:NULL];
+        NSMutableArray *dylibs = [NSMutableArray array];
+        for (NSString *f in siblings) if ([f hasSuffix:@".dylib"]) [dylibs addObject:f];
+        [lines addObject:[NSString stringWithFormat:@"同目录 tweak %lu 个：%@", (unsigned long)dylibs.count,
+                          [dylibs componentsJoinedByString:@", "]]];
     }
 
     if (lines.count <= 1) [lines addObject:@"没有在任何注入目录里找到 SplitFloat.dylib"];
 
     // 设置文件
     [lines addObject:[NSString stringWithFormat:@"设置文件：%@", SFPrimaryPath()]];
+
+    // postinst 生成的安装报告（含注入目录清单、.jbroot 指向、substrate 位置）
+    NSString *report = nil;
+    NSMutableArray *reportPaths = [NSMutableArray arrayWithObject:@"/var/mobile/Library/Caches/SplitFloat.install"];
+    NSString *jbReport = jbroot(@"/var/mobile/Library/Caches/SplitFloat.install");
+    if (jbReport.length && ![reportPaths containsObject:jbReport]) [reportPaths addObject:jbReport];
+    for (NSString *p in reportPaths) {
+        NSString *text = [NSString stringWithContentsOfFile:p encoding:NSUTF8StringEncoding error:NULL];
+        if (text.length) { report = text; break; }
+    }
+    if (report.length) {
+        if (report.length > 1400) report = [report substringFromIndex:report.length - 1400];
+        [lines addObject:report];
+    } else {
+        [lines addObject:@"没有安装报告（postinst 没跑或路径不可读）"];
+    }
     return [lines componentsJoinedByString:@"\n"];
 }
 
@@ -251,6 +277,10 @@ static void SFRespring(void) {
         [specs addObject:[self buttonRow:@"恢复默认值" detail:nil action:@selector(resetSettings)]];
         [specs addObject:[self buttonRow:@"注销 SpringBoard" detail:@"改完唤起方式后建议注销一次" action:@selector(respringDevice)]];
 
+        [specs addObject:[self buttonRow:@"测试加载 dylib（查 dyld 报错）"
+                                  detail:@"在设置 App 里试着 dlopen 一次"
+                                  action:@selector(testDylibLoad)]];
+
         PSSpecifier *diagGroup = [PSSpecifier groupSpecifierWithName:@"诊断"];
         [diagGroup setProperty:SFBundleDiagnosis() forKey:@"footerText"];
         [specs addObject:diagGroup];
@@ -258,6 +288,23 @@ static void SFRespring(void) {
         _specifiers = specs;
     }
     return _specifiers;
+}
+
+- (void)testDylibLoad {
+    NSString *path = jbroot(@"/Library/MobileSubstrate/DynamicLibraries/SplitFloat.dylib");
+    NSMutableString *msg = [NSMutableString stringWithFormat:@"路径：%@\n\n", path];
+    void *handle = dlopen(path.fileSystemRepresentation, RTLD_LAZY | RTLD_LOCAL);
+    if (handle) {
+        [msg appendString:@"结果：加载成功。\n\n说明 dylib 本身和依赖都没问题，问题出在 SpringBoard 的注入环节。"];
+    } else {
+        const char *err = dlerror();
+        [msg appendFormat:@"结果：加载失败。\n\ndyld 报错：\n%s", err ?: "（无信息）"];
+    }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"dylib 加载测试"
+                                                                  message:msg
+                                                           preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)resetSettings {

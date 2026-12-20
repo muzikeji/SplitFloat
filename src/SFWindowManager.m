@@ -61,6 +61,11 @@
 #pragma mark - 启动
 
 - (void)start {
+    NSString *selfBundle = [NSBundle mainBundle].bundleIdentifier;
+    if ([selfBundle isEqualToString:@"com.apple.Preferences"]) {
+        SFFileLog(@"在设置 App 里被手动 dlopen：dylib 加载正常，跳过 UI");
+        return;
+    }
     if (self.started) return;
     self.started = YES;
 

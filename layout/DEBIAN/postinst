@@ -1,7 +1,48 @@
 #!/bin/sh
-# 只做两件事：清一次旧偏好（避免继承「把手关掉」的死锁），刷新设置进程。
-# 不做任何文件搬运，安装位置完全交给 dpkg。
+# roothide：真正根目录在 /var/containers/Bundle/Application/.jbroot-*
+set +e
+
+JB=""
+for d in /var/containers/Bundle/Application/.jbroot-*; do
+    [ -d "$d" ] && JB="$d"
+done
+[ -z "$JB" ] && [ -d /var/jb ] && JB="/var/jb"
+
+# 清一次旧偏好（把手关掉会锁死入口）
 rm -f /var/mobile/Library/Preferences/com.muzikeji.splitfloat.prefs.plist
+[ -n "$JB" ] && rm -f "$JB/var/mobile/Library/Preferences/com.muzikeji.splitfloat.prefs.plist"
+
+REPORT=/var/mobile/Library/Caches/SplitFloat.install
+{
+    echo "== SplitFloat 安装报告 =="
+    echo "JB=$JB"
+    echo "--- 注入目录 DynamicLibraries ---"
+    ls -la "$JB/Library/MobileSubstrate/DynamicLibraries" 2>&1 | head -30
+    echo "--- .jbroot 指向 ---"
+    readlink "$JB/Library/MobileSubstrate/DynamicLibraries/.jbroot" 2>&1
+    echo "--- substrate 相关 ---"
+    ls -l "$JB/usr/lib/libsubstrate.dylib" 2>&1
+    ls -l "$JB/usr/lib/ellekit/libsubstrate.dylib" 2>&1
+    ls -l /usr/lib/libsubstrate.dylib 2>&1
+    echo "--- /var/jb ---"
+    ls -ld /var/jb 2>&1
+    echo "--- TweakInject ---"
+    ls -ld "$JB/usr/lib/TweakInject" 2>&1
+    echo "--- PreferenceLoader ---"
+    ls "$JB/Library/PreferenceLoader/Preferences" 2>&1 | head -10
+} > "$REPORT" 2>&1
+
+# 补一个 substrate 软链，防止依赖解析失败
+if [ -n "$JB" ] && [ ! -e "$JB/usr/lib/libsubstrate.dylib" ]; then
+    for c in "$JB/usr/lib/ellekit/libsubstrate.dylib" "$JB/usr/lib/libhooker/libsubstrate.dylib" /usr/lib/libsubstrate.dylib; do
+        if [ -e "$c" ]; then
+            ln -sf "$c" "$JB/usr/lib/libsubstrate.dylib" 2>/dev/null
+            echo "created symlink: $JB/usr/lib/libsubstrate.dylib -> $c" >> "$REPORT"
+            break
+        fi
+    done
+fi
+
 killall -9 Preferences 2>/dev/null || true
 killall -9 cfprefsd 2>/dev/null || true
 exit 0
