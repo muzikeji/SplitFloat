@@ -11,7 +11,7 @@
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 @end
 
-static NSString *const kSFVersion = @"2.4.0";
+static NSString *const kSFVersion = @"2.5.0";
 
 // 在设置里直接做自检：设置面板本身能加载（说明 bundle 没问题），
 // 那就让它替我们去查「插件本体到底有没有被 SpringBoard 加载」。
@@ -27,8 +27,15 @@ static NSString *SFBundleDiagnosis(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSMutableArray *lines = [NSMutableArray array];
 
-    NSString *logPath = @"/var/mobile/Library/Caches/SplitFloat.log";
-    NSDictionary *logAttrs = [fm attributesOfItemAtPath:logPath error:NULL];
+    NSMutableArray *logPaths = [NSMutableArray arrayWithObject:@"/var/mobile/Library/Caches/SplitFloat.log"];
+    NSString *jbrootLog = jbroot(@"/var/mobile/Library/Caches/SplitFloat.log");
+    if (jbrootLog.length && ![logPaths containsObject:jbrootLog]) [logPaths addObject:jbrootLog];
+    NSString *logPath = nil;
+    NSDictionary *logAttrs = nil;
+    for (NSString *candidate in logPaths) {
+        NSDictionary *attrs = [fm attributesOfItemAtPath:candidate error:NULL];
+        if (attrs) { logPath = candidate; logAttrs = attrs; break; }
+    }
     if (logAttrs) {
         NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
         formatter.dateFormat = @"MM-dd HH:mm";

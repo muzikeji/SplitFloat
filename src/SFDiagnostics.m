@@ -18,6 +18,18 @@ static NSString *SFLogFilePath(void) {
     return @"/var/mobile/Library/Caches/SplitFloat.log";
 }
 
+static NSArray<NSString *> *SFLogPaths(void) {
+    NSMutableArray *paths = [NSMutableArray arrayWithObject:@"/var/mobile/Library/Caches/SplitFloat.log"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *base = @"/var/containers/Bundle/Application";
+    for (NSString *name in [fm contentsOfDirectoryAtPath:base error:NULL]) {
+        if (![name hasPrefix:@".jbroot"]) continue;
+        NSString *path = [NSString stringWithFormat:@"%@/%@/var/mobile/Library/Caches/SplitFloat.log", base, name];
+        if (![paths containsObject:path]) [paths addObject:path];
+    }
+    return paths;
+}
+
 void SFFileLog(NSString *format, ...) {
     @autoreleasepool {
         va_list args;
@@ -29,24 +41,27 @@ void SFFileLog(NSString *format, ...) {
         formatter.dateFormat = @"HH:mm:ss.SSS";
         NSString *line = [NSString stringWithFormat:@"%@ %@\n", [formatter stringFromDate:[NSDate date]], message];
 
-        NSString *path = SFLogFilePath();
         NSFileManager *fm = [NSFileManager defaultManager];
-        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:NULL];
-        if (attrs && [attrs fileSize] > 512 * 1024) {
-            [fm removeItemAtPath:path error:NULL];
+        for (NSString *path in SFLogPaths()) {
+            NSString *dir = [path stringByDeletingLastPathComponent];
+            if (![fm fileExistsAtPath:dir]) continue;
+            NSDictionary *attrs = [fm attributesOfItemAtPath:path error:NULL];
+            if (attrs && [attrs fileSize] > 512 * 1024) {
+                [fm removeItemAtPath:path error:NULL];
+            }
+            if (![fm fileExistsAtPath:path]) {
+                [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+                continue;
+            }
+            NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
+            if (!handle) continue;
+            @try {
+                [handle seekToEndOfFile];
+                [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+            } @catch (NSException *e) {
+            }
+            [handle closeFile];
         }
-        if (![fm fileExistsAtPath:path]) {
-            [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-            return;
-        }
-        NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
-        if (!handle) return;
-        @try {
-            [handle seekToEndOfFile];
-            [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
-        } @catch (NSException *e) {
-        }
-        [handle closeFile];
     }
 }
 
@@ -56,10 +71,12 @@ void SFWriteHeartbeat(void) {
         formatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         NSString *stamp = [NSString stringWithFormat:@"SplitFloat loaded at %@\n",
                            [formatter stringFromDate:[NSDate date]]];
-        [stamp writeToFile:@"/var/mobile/Library/Caches/SplitFloat.alive"
-                atomically:YES
-                  encoding:NSUTF8StringEncoding
-                     error:NULL];
+        for (NSString *path in SFLogPaths()) {
+            NSString *dir = [path stringByDeletingLastPathComponent];
+            if (![[NSFileManager defaultManager] fileExistsAtPath:dir]) continue;
+            NSString *alive = [dir stringByAppendingPathComponent:@"SplitFloat.alive"];
+            [stamp writeToFile:alive atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        }
         SFFileLog(@"===== SpringBoard 启动，插件已注入 =====");
     }
 }
