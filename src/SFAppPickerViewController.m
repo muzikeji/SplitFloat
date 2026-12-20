@@ -124,6 +124,14 @@ static NSString *const SFAppCellIdentifier = @"SFAppCell";
     close.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     [close addTarget:self action:@selector(handleClose) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:close];
+
+    UIButton *gear = [UIButton buttonWithType:UIButtonTypeSystem];
+    gear.frame = CGRectMake(self.view.bounds.size.width - 88, top + 12, 32, 32);
+    [gear setImage:[UIImage systemImageNamed:@"gearshape.fill"] forState:UIControlStateNormal];
+    gear.tintColor = [UIColor colorWithWhite:1.0 alpha:0.6];
+    gear.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [gear addTarget:self action:@selector(handleSettings) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:gear];
 }
 
 - (void)buildSearchBar {
@@ -153,6 +161,10 @@ static NSString *const SFAppCellIdentifier = @"SFAppCell";
     _tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     [_tableView registerClass:[SFAppCell class] forCellReuseIdentifier:SFAppCellIdentifier];
     [self.view addSubview:_tableView];
+}
+
+- (void)handleSettings {
+    if (self.onOpenSettings) self.onOpenSettings();
 }
 
 - (void)handleClose {

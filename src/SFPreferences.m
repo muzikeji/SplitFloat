@@ -33,6 +33,32 @@ NSString *const SFPreferencesChangedNotification = @"com.muzikeji.splitfloat.pre
     return [value integerValue];
 }
 
++ (void)setValue:(id)value forKey:(NSString *)key {
+    if (key.length == 0) return;
+    CFPreferencesSetAppValue((__bridge CFStringRef)key,
+                             (__bridge CFPropertyListRef)value,
+                             (__bridge CFStringRef)SFPreferencesDomain);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)SFPreferencesDomain);
+}
+
++ (void)setBool:(BOOL)value forKey:(NSString *)key {
+    [self setValue:@(value) forKey:key];
+    notify_post(SFPreferencesChangedNotification.UTF8String);
+}
+
++ (void)setFloat:(CGFloat)value forKey:(NSString *)key {
+    [self setValue:@((double)value) forKey:key];
+    notify_post(SFPreferencesChangedNotification.UTF8String);
+}
+
++ (void)removeValueForKey:(NSString *)key {
+    if (key.length == 0) return;
+    CFPreferencesSetAppValue((__bridge CFStringRef)key, NULL,
+                             (__bridge CFStringRef)SFPreferencesDomain);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)SFPreferencesDomain);
+    notify_post(SFPreferencesChangedNotification.UTF8String);
+}
+
 + (void)startObservingChanges:(void (^)(void))handler {
     static int token = 0;
     if (token) return;

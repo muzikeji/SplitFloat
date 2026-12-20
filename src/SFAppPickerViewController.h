@@ -10,5 +10,6 @@
 
 @property (nonatomic, copy) void (^onSelect)(SFAppInfo *info);
 @property (nonatomic, copy) void (^onDismiss)(void);
+@property (nonatomic, copy) void (^onOpenSettings)(void);
 
 @end

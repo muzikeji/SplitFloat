@@ -23,9 +23,11 @@
 
 - (instancetype)init {
     CGSize screen = SFScreenBounds().size;
-    CGRect frame = CGRectMake(screen.width - SFEdgeHandleWidth - SFEdgeHandleRightInset,
+    // 可见把手很细，但触摸区给到 44pt 宽，避免「点了没反应」
+    CGFloat hitWidth = 44.0;
+    CGRect frame = CGRectMake(screen.width - hitWidth,
                               (screen.height - SFEdgeHandleHeight) / 2.0,
-                              SFEdgeHandleWidth + 8.0,
+                              hitWidth,
                               SFEdgeHandleHeight);
 
     UIWindowScene *windowScene = SFActiveWindowScene();
@@ -37,7 +39,7 @@
     if (!self) return nil;
 
     self.frame = frame;
-    self.windowLevel = SFWindowLevelHandle;
+    self.windowLevel = SFWindowLevelHandle;   // 高于小窗与选择器，避免被遮住
     self.backgroundColor = [UIColor clearColor];
     self.rootViewController = [[UIViewController alloc] init];
     self.rootViewController.view.backgroundColor = [UIColor clearColor];
@@ -48,7 +50,11 @@
 }
 
 - (void)buildPill {
-    _pill = [[UIView alloc] initWithFrame:CGRectMake(8, 0, SFEdgeHandleWidth, SFEdgeHandleHeight)];
+    CGFloat hitWidth = self.bounds.size.width;
+    _pill = [[UIView alloc] initWithFrame:CGRectMake(hitWidth - SFEdgeHandleWidth - SFEdgeHandleRightInset,
+                                                     0,
+                                                     SFEdgeHandleWidth,
+                                                     SFEdgeHandleHeight)];
     _pill.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
     _pill.layer.cornerRadius = SFEdgeHandleWidth / 2.0;
     _pill.layer.borderWidth = 0.5;
@@ -66,11 +72,21 @@
 
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self
                                                                         action:@selector(handleTap:)];
-    [self addGestureRecognizer:tap];
+    tap.cancelsTouchesInView = NO;
+    [self.rootViewController.view addGestureRecognizer:tap];
 
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self
                                                                          action:@selector(handlePan:)];
-    [self addGestureRecognizer:pan];
+    pan.cancelsTouchesInView = NO;
+    [self.rootViewController.view addGestureRecognizer:pan];
+
+    // 长按直接进设置：设置 App 里如果看不到条目，从这里也能改
+    UILongPressGestureRecognizer *longPress =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self
+                                                      action:@selector(handleLongPress:)];
+    longPress.minimumPressDuration = 0.5;
+    longPress.cancelsTouchesInView = NO;
+    [self.rootViewController.view addGestureRecognizer:longPress];
 }
 
 - (void)install {
@@ -88,6 +104,12 @@
 
 - (void)uninstall {
     self.hidden = YES;
+}
+
+- (void)handleLongPress:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    SFLog(@"长按把手，打开设置");
+    [[SFWindowManager sharedInstance] presentSettings];
 }
 
 - (void)handleTap:(UITapGestureRecognizer *)gesture {

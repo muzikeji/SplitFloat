@@ -2,6 +2,7 @@
 #import "SFFloatingWindow.h"
 #import "SFEdgeHandleWindow.h"
 #import "SFAppPickerViewController.h"
+#import "SFSettingsViewController.h"
 #import "SFUtil.h"
 #import "SFPreferences.h"
 #import "SFSceneRegistry.h"
@@ -11,6 +12,7 @@
 @property (nonatomic, strong) NSMutableDictionary<NSString *, SFFloatingWindow *> *windows;
 @property (nonatomic, strong) NSMutableArray<NSString *> *openOrder;
 @property (nonatomic, strong) UIWindow *pickerWindow;
+@property (nonatomic, strong) UIWindow *settingsWindow;
 @property (nonatomic, strong) NSHashTable<UIView *> *summonViews;
 @property (nonatomic, strong) NSMutableArray<UIGestureRecognizer *> *summonGestures;
 @property (nonatomic) BOOL started;
@@ -148,6 +150,16 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
             [self openAppInfo:info];
         });
     };
+    picker.onOpenSettings = ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        [self hidePicker];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [self presentSettings];
+        });
+    };
+
     picker.onDismiss = ^{
         __strong typeof(weakSelf) self = weakSelf;
         [self hidePicker];
@@ -157,6 +169,61 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     [UIView animateWithDuration:0.2 animations:^{
         window.alpha = 1.0;
     }];
+}
+
+#pragma mark - 设置面板
+
+- (void)presentSettings {
+    if (self.settingsWindow && !self.settingsWindow.hidden) {
+        [self.settingsWindow makeKeyAndVisible];
+        return;
+    }
+
+    SFSettingsViewController *settings = [[SFSettingsViewController alloc] init];
+
+    UIWindowScene *scene = SFActiveWindowScene();
+    UIWindow *window = scene ? [[UIWindow alloc] initWithWindowScene:scene]
+                             : [[UIWindow alloc] initWithFrame:SFScreenBounds()];
+    window.frame = SFScreenBounds();
+    window.windowLevel = SFWindowLevelExternalLayer - 100.0;
+    window.backgroundColor = [UIColor clearColor];
+    window.rootViewController = settings;
+    window.hidden = NO;
+    window.alpha = 0.0;
+
+    __weak typeof(self) weakSelf = self;
+    settings.onDismiss = ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        [self hideSettings];
+    };
+
+    self.settingsWindow = window;
+    [UIView animateWithDuration:0.2 animations:^{
+        window.alpha = 1.0;
+    }];
+}
+
+- (void)hideSettings {
+    UIWindow *window = self.settingsWindow;
+    if (!window) return;
+    self.settingsWindow = nil;
+
+    [UIView animateWithDuration:0.18 animations:^{
+        window.alpha = 0.0;
+    } completion:^(BOOL finished) {
+        window.hidden = YES;
+        window.rootViewController = nil;
+        @try {
+            window.windowScene = nil;
+        } @catch (NSException *e) {
+            // 忽略
+        }
+    }];
+
+    // 设置改完立刻回到插件状态
+    [[SFEdgeHandleWindow sharedHandle] applyPreferences];
+    [self rebuildSummonGestures];
+    [self restack];
 }
 
 - (void)hidePicker {

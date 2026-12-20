@@ -15,6 +15,10 @@ extern NSString *const SFPreferencesChangedNotification;   // darwin notificatio
 + (BOOL)boolForKey:(NSString *)key fallback:(BOOL)fallback;
 + (NSInteger)integerForKey:(NSString *)key fallback:(NSInteger)fallback;
 
++ (void)setBool:(BOOL)value forKey:(NSString *)key;
++ (void)setFloat:(CGFloat)value forKey:(NSString *)key;
++ (void)removeValueForKey:(NSString *)key;
+
 + (void)startObservingChanges:(void (^)(void))handler;
 
 @end
