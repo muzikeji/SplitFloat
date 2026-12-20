@@ -20,7 +20,9 @@
 - (void)setDeactivationReasons:(unsigned long long)reasons;
 @end
 
-// SpringBoard 主进程起来后初始化插件（越狱环境下 SpringBoard 的 delegate 就是 SpringBoard 类）
+// ============================================================
+// 主 hook 组：启动、桌面手势、全局多指唤出
+// ============================================================
 %group SFMainGroup
 
 %hook SpringBoard
@@ -34,73 +36,14 @@
 
 %end
 
-// 每回桌面都补一次唤出手势（桌面视图可能会被重建）
+// 每回桌面都补一次唤出手势与把手（桌面视图可能会被重建）
 %hook SBHomeScreenViewController
 
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     [[SFWindowManager sharedInstance] attachSummonGestureToView:self.view];
-    // 桌面每次出现都确认一次把手：启动早期拿不到场景时这里能补上
     [[SFWindowManager sharedInstance] ensureHandleVisible];
 }
-
-%end
-
-%end
-
-// ============================================================
-// 核心：让「被托管」的 App 场景一直保持前台态，不被系统去激活。
-// 少了这两个 hook，App 一退到后台，系统就把它的渲染图层拆掉，
-// 小窗拿到的场景里图层数是 0，只能看到黑屏。
-// ============================================================
-
-%group SFKeepAliveGroup
-
-%hook FBScene
-
-- (void)updateSettings:(id)settings withTransitionContext:(id)context completion:(id)completion {
-    if (![SFPreferences boolForKey:@"SFEnableKeepAlive" fallback:NO]) {
-        %orig;
-        return;
-    }
-    if (settings && [SFSceneRegistry shouldKeepSceneForeground:self]) {
-        @try {
-            id mutableSettings = [settings mutableCopy];
-            if ([mutableSettings respondsToSelector:@selector(setForeground:)]) {
-                ((void (*)(id, SEL, BOOL))objc_msgSend)(mutableSettings, @selector(setForeground:), YES);
-                %orig(mutableSettings, context, completion);
-                return;
-            }
-        } @catch (NSException *e) {
-            SFLog(@"强制前台态异常: %@", e.reason);
-        }
-    }
-    %orig;
-}
-
-%end
-
-%hook UIMutableApplicationSceneSettings
-
-- (void)setDeactivationReasons:(unsigned long long)reasons {
-    @try {
-        if (![SFPreferences boolForKey:@"SFEnableKeepAlive" fallback:NO]) {
-            %orig;
-            return;
-        }
-        if (reasons != 0 && [SFSceneRegistry shouldBlockDeactivationForSettings:self]) {
-            // 拦截去激活原因，场景就不会被拆掉
-            %orig(0ULL);
-            return;
-        }
-    } @catch (NSException *e) {
-        SFFileLog(@"去激活拦截异常: %@", e.reason);
-    }
-    %orig;
-}
-
-%end
-
 
 %end
 
@@ -120,12 +63,58 @@
 
 %end
 
+%end
+
+// ============================================================
+// 场景保活：让被托管的 App 场景一直前台态，不被系统去激活。
+// 少了这两个 hook，App 一退后台图层就被拆，小窗只能看到黑屏。
+// 风险较高（会拦系统对场景的设置），所以默认不安装，
+// 只有用户在设置里打开「后台渲染（场景保活）」时才 %init。
+// ============================================================
+%group SFKeepAliveGroup
+
+%hook FBScene
+
+- (void)updateSettings:(id)settings withTransitionContext:(id)context completion:(id)completion {
+    @try {
+        if (settings && [SFSceneRegistry shouldKeepSceneForeground:self]) {
+            id mutableSettings = [settings mutableCopy];
+            if ([mutableSettings respondsToSelector:@selector(setForeground:)]) {
+                ((void (*)(id, SEL, BOOL))objc_msgSend)(mutableSettings, @selector(setForeground:), YES);
+                %orig(mutableSettings, context, completion);
+                return;
+            }
+        }
+    } @catch (NSException *e) {
+        SFFileLog(@"强制前台态异常: %@", e.reason);
+    }
+    %orig;
+}
+
+%end
+
+%hook UIMutableApplicationSceneSettings
+
+- (void)setDeactivationReasons:(unsigned long long)reasons {
+    @try {
+        if (reasons != 0 && [SFSceneRegistry shouldBlockDeactivationForSettings:self]) {
+            %orig(0ULL);
+            return;
+        }
+    } @catch (NSException *e) {
+        SFFileLog(@"去激活拦截异常: %@", e.reason);
+    }
+    %orig;
+}
+
+%end
+
+%end
+
 %ctor {
     @autoreleasepool {
         SFWriteHeartbeat();
         %init(SFMainGroup);
-        // 只有用户在设置里打开「后台渲染」时才安装 FBScene 的两个 hook；
-        // 默认不安装，避免又出现「装上就整个 SpringBoard 起不来」的情况。
         if ([SFPreferences boolForKey:@"SFEnableKeepAlive" fallback:NO]) {
             %init(SFKeepAliveGroup);
             SFFileLog(@"已安装场景保活 hook");
