@@ -4,6 +4,10 @@
 #import "SFWindowManager.h"
 #import "SFConfig.h"
 
+// Logos 需要知道父类，否则 self 是个前向类，拿不到 .view
+@interface SBHomeScreenViewController : UIViewController
+@end
+
 // SpringBoard 主进程起来后初始化插件（越狱环境下 SpringBoard 的 delegate 就是 SpringBoard 类）
 %hook SpringBoard
 
