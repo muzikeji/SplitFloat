@@ -21,6 +21,8 @@
 @end
 
 // SpringBoard 主进程起来后初始化插件（越狱环境下 SpringBoard 的 delegate 就是 SpringBoard 类）
+%group SFMainGroup
+
 %hook SpringBoard
 
 - (void)applicationDidFinishLaunching:(id)application {
@@ -41,6 +43,8 @@
     // 桌面每次出现都确认一次把手：启动早期拿不到场景时这里能补上
     [[SFWindowManager sharedInstance] ensureHandleVisible];
 }
+
+%end
 
 %end
 
@@ -119,6 +123,7 @@
 %ctor {
     @autoreleasepool {
         SFWriteHeartbeat();
+        %init(SFMainGroup);
         // 只有用户在设置里打开「后台渲染」时才安装 FBScene 的两个 hook；
         // 默认不安装，避免又出现「装上就整个 SpringBoard 起不来」的情况。
         if ([SFPreferences boolForKey:@"SFEnableKeepAlive" fallback:NO]) {
