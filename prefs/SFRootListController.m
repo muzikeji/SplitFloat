@@ -11,7 +11,54 @@
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 @end
 
-static NSString *const kSFVersion = @"2.3.0";
+static NSString *const kSFVersion = @"2.4.0";
+
+// 在设置里直接做自检：设置面板本身能加载（说明 bundle 没问题），
+// 那就让它替我们去查「插件本体到底有没有被 SpringBoard 加载」。
+static NSString *SFBundleDiagnosis(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray *lines = [NSMutableArray array];
+
+    NSString *logPath = @"/var/mobile/Library/Caches/SplitFloat.log";
+    NSDictionary *logAttrs = [fm attributesOfItemAtPath:logPath error:NULL];
+    if (logAttrs) {
+        NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+        formatter.dateFormat = @"MM-dd HH:mm";
+        [lines addObject:[NSString stringWithFormat:@"插件本体：已加载（日志 %@）",
+                          [formatter stringFromDate:logAttrs[NSFileModificationDate]]]];
+    } else {
+        [lines addObject:@"插件本体：未加载（没有日志，说明 dylib 没进 SpringBoard）"];
+    }
+
+    NSArray *roots = @[@"/var/jb", @"/"];
+    NSMutableArray *candidates = [NSMutableArray arrayWithArray:roots];
+    for (NSString *dir in @[@"/var/containers/Bundle/Application"]) {
+        for (NSString *name in [fm contentsOfDirectoryAtPath:dir error:NULL]) {
+            if ([name hasPrefix:@".jbroot"]) [candidates addObject:[dir stringByAppendingPathComponent:name]];
+        }
+    }
+
+    for (NSString *root in candidates) {
+        NSString *dl = [root stringByAppendingPathComponent:@"Library/MobileSubstrate/DynamicLibraries"];
+        NSString *dylib = [dl stringByAppendingPathComponent:@"SplitFloat.dylib"];
+        if (![fm fileExistsAtPath:dylib]) continue;
+
+        NSString *jbLink = [dl stringByAppendingPathComponent:@".jbroot"];
+        NSString *linkTarget = [fm destinationOfSymbolicLinkAtPath:jbLink error:NULL];
+        NSString *substrate = [root stringByAppendingPathComponent:@"usr/lib/libsubstrate.dylib"];
+        [lines addObject:[NSString stringWithFormat:@"%@：dylib 有
+  .jbroot 链接 %@ / substrate %@",
+                          [root isEqualToString:@"/"] ? @"真实根" : [root lastPathComponent],
+                          linkTarget ? @"有" : @"无",
+                          [fm fileExistsAtPath:substrate] ? @"有" : @"无"]];
+    }
+
+    if (lines.count <= 1) [lines addObject:@"没有在任何注入目录里找到 SplitFloat.dylib"];
+
+    // 设置文件
+    [lines addObject:[NSString stringWithFormat:@"设置文件：%@", SFPrimaryPath()]];
+    return [lines componentsJoinedByString:@"\n"];
+}
 
 static NSString *SFPrimaryPath(void) {
 #ifdef ROOTHIDE_BUILD
@@ -195,6 +242,10 @@ static void SFRespring(void) {
                               footer:[NSString stringWithFormat:@"SplitFloat %@ · 设置写在同一份 plist，插件实时读取\n日志：/var/mobile/Library/Caches/SplitFloat.log", kSFVersion]]];
         [specs addObject:[self buttonRow:@"恢复默认值" detail:nil action:@selector(resetSettings)]];
         [specs addObject:[self buttonRow:@"注销 SpringBoard" detail:@"改完唤起方式后建议注销一次" action:@selector(respringDevice)]];
+
+        PSSpecifier *diagGroup = [PSSpecifier groupSpecifierWithName:@"诊断"];
+        [diagGroup setProperty:SFBundleDiagnosis() forKey:@"footerText"];
+        [specs addObject:diagGroup];
 
         _specifiers = specs;
     }

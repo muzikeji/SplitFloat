@@ -216,6 +216,6 @@ static NSString *SFBundleIdentifierForIconView(SBIconView *iconView) {
         } else {
             SFFileLog(@"未安装场景保活 hook（开关关闭）");
         }
-        SFLog(@"SplitFloat 2.3.0 注入 SpringBoard");
+        SFLog(@"SplitFloat 2.4.0 注入 SpringBoard");
     }
 }
