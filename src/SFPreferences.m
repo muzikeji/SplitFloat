@@ -125,6 +125,25 @@ NSString *const SFPreferencesChangedNotification = @"com.muzikeji.splitfloat.pre
     return [value integerValue];
 }
 
++ (NSString *)stringForKey:(NSString *)key fallback:(NSString *)fallback {
+    id value = [self valueForKey:key];
+    if ([value isKindOfClass:[NSString class]] && [value length] > 0) return value;
+    return fallback;
+}
+
++ (void)setString:(NSString *)value forKey:(NSString *)key {
+    [self setValue:value forKey:key];
+}
+
++ (NSDictionary *)dictionaryForKey:(NSString *)key {
+    id value = [self valueForKey:key];
+    return [value isKindOfClass:[NSDictionary class]] ? value : nil;
+}
+
++ (void)setDictionary:(NSDictionary *)value forKey:(NSString *)key {
+    [self setValue:value forKey:key];
+}
+
 + (void)setValue:(id)value forKey:(NSString *)key {
     if (key.length == 0) return;
     NSMutableDictionary *settings = [self settingsDictionary];

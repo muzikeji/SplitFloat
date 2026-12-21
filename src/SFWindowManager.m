@@ -124,6 +124,7 @@
             [self ensureUsableEntryPoint];
             [[SFEdgeHandleWindow sharedHandle] applyPreferences];
             [self rebuildSummonGestures];
+            [self layoutMinimizedIcons];   // 图标大小改完立刻生效
             [self restack];
         }];
     });

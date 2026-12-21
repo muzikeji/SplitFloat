@@ -56,6 +56,11 @@ static const CGFloat SFEdgeHandleWidth         = 14.0;
 static const CGFloat SFEdgeHandleHeight        = 76.0;
 static const CGFloat SFEdgeHandleRightInset    = 0.0;
 static const CGFloat SFEdgeHandleAlpha         = 0.35;
+static NSString *const SFEdgeHandleColorDefault = @"#FFFFFF";   // 把手颜色（白）
+static const CGFloat SFMinimizedIconSize       = 52.0;          // 缩小图标的边长
+static const CGFloat SFMinimizedIconSizeMin    = 36.0;
+static const CGFloat SFMinimizedIconSizeMax    = 84.0;
+static const CGFloat SFMinimizedAutoHideDelay  = 10.0;          // 秒；0 = 不自动收纳
 
 // MARK: - 场景
 // 冷启动时先以「挂起态」拉起 App，等进程起来再建场景，最多等这么多轮（每轮 150ms）

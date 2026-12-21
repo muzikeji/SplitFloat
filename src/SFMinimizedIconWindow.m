@@ -2,9 +2,13 @@
 #import "SFUtil.h"
 #import "SFConfig.h"
 #import "SFAppInfo.h"
+#import "SFEdgeHandleWindow.h"
+#import "SFPreferences.h"
 
-static const CGFloat SFIconSize = 52.0;
-static const CGFloat SFIconGap  = 10.0;
+static const CGFloat SFIconGap        = 10.0;
+static const CGFloat SFIconMargin     = 12.0;
+static const CGFloat SFCollapsedSize  = 24.0;   // 自动收纳后贴在把手上的小徽标
+static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
 
 // 图标本体：一张圆角 app 图 + 轻投影。主窗口和「跨 App 镜像窗口」各放一份，
 // 保证要么至少有一份能看到，要么两份重叠在一起看不出差别。
@@ -27,7 +31,6 @@ static const CGFloat SFIconGap  = 10.0;
 
     _iconView = [[UIImageView alloc] initWithFrame:self.bounds];
     _iconView.contentMode = UIViewContentModeScaleAspectFit;
-    _iconView.layer.cornerRadius = SFIconSize * 0.225;
     _iconView.layer.cornerCurve = kCACornerCurveContinuous;
     _iconView.layer.masksToBounds = YES;
     [_iconView setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -53,13 +56,50 @@ static const CGFloat SFIconGap  = 10.0;
 @property (nonatomic, strong) UIWindow *mirrorWindow;
 @property (nonatomic, strong) SFMinimizedTileView *mirrorTile;
 @property (nonatomic) BOOL removed;
+@property (nonatomic) CGFloat currentSize;
+@property (nonatomic) BOOL collapsed;
+@property (nonatomic, strong) NSTimer *autoHideTimer;
+@property (nonatomic) CGPoint dragStartCenter;
+@property (nonatomic) CGPoint dragStartPoint;
+@property (nonatomic) BOOL dragging;
 @end
 
 @implementation SFMinimizedIconWindow
 
+#pragma mark - 尺寸 / 位置
+
+- (CGFloat)preferredSize {
+    CGFloat size = [SFPreferences floatForKey:@"SFMinimizedIconSize" fallback:SFMinimizedIconSize];
+    return MAX(SFMinimizedIconSizeMin, MIN(size, SFMinimizedIconSizeMax));
+}
+
+- (CGFloat)savedY {
+    NSDictionary *map = [SFPreferences dictionaryForKey:SFIconPositionsKey];
+    id value = map[self.appInfo.bundleIdentifier];
+    if (![value isKindOfClass:[NSNumber class]]) return NAN;
+    return [value doubleValue];
+}
+
+- (void)saveY:(CGFloat)y {
+    NSDictionary *map = [SFPreferences dictionaryForKey:SFIconPositionsKey];
+    NSMutableDictionary *updated = map ? [map mutableCopy] : [NSMutableDictionary dictionary];
+    updated[self.appInfo.bundleIdentifier] = @(y);
+    [SFPreferences setDictionary:updated forKey:SFIconPositionsKey];
+}
+
+- (CGFloat)defaultYForSize:(CGFloat)size {
+    return SFTopInset() + SFIconMargin + self.slot * (size + SFIconGap);
+}
+
+#pragma mark - 构造
+
 - (instancetype)initWithAppInfo:(SFAppInfo *)appInfo {
     UIWindowScene *scene = SFActiveWindowScene();
-    CGRect frame = CGRectMake(0, 0, SFIconSize, SFIconSize);
+    CGFloat initialSize = MAX(SFMinimizedIconSizeMin,
+                              MIN([SFPreferences floatForKey:@"SFMinimizedIconSize"
+                                                   fallback:SFMinimizedIconSize],
+                                  SFMinimizedIconSizeMax));
+    CGRect frame = CGRectMake(0, 0, initialSize, initialSize);
     if (scene) {
         self = [super initWithWindowScene:scene];
         self.frame = frame;
@@ -69,6 +109,7 @@ static const CGFloat SFIconGap  = 10.0;
     if (!self) return nil;
 
     _appInfo = appInfo;
+    _currentSize = initialSize;
     self.windowLevel = SFWindowLevelBase + 200.0;
     self.backgroundColor = [UIColor clearColor];
     self.rootViewController = [[UIViewController alloc] init];
@@ -76,17 +117,11 @@ static const CGFloat SFIconGap  = 10.0;
 
     UIImage *icon = appInfo.icon ?: [SFAppInfo iconForBundleIdentifier:appInfo.bundleIdentifier];
 
-    _tile = [[SFMinimizedTileView alloc] initWithFrame:CGRectMake(0, 0, SFIconSize, SFIconSize)];
+    _tile = [[SFMinimizedTileView alloc] initWithFrame:CGRectMake(0, 0, initialSize, initialSize)];
     [_tile applyIcon:icon];
     [self.rootViewController.view addSubview:_tile];
 
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap)];
-    [_tile addGestureRecognizer:tap];
-
-    UILongPressGestureRecognizer *longPress =
-        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
-    longPress.minimumPressDuration = 0.55;
-    [_tile addGestureRecognizer:longPress];
+    [self attachGesturesToTile:_tile];
 
     [self buildMirrorWindowWithIcon:icon];
 
@@ -94,22 +129,36 @@ static const CGFloat SFIconGap  = 10.0;
     return self;
 }
 
+- (void)attachGesturesToTile:(SFMinimizedTileView *)tile {
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap)];
+    [tile addGestureRecognizer:tap];
+
+    UILongPressGestureRecognizer *longPress =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
+    longPress.minimumPressDuration = 0.55;
+    [tile addGestureRecognizer:longPress];
+
+    // 上下拖动：被别的 App 的关键按钮挡住时，可以随手挪开
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
+    pan.maximumNumberOfTouches = 1;
+    [tile addGestureRecognizer:pan];
+    [tap requireGestureRecognizerToFail:pan];
+}
+
 #pragma mark - 跨 App 镜像
 
 - (void)buildMirrorWindowWithIcon:(UIImage *)icon {
-    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, SFIconSize, SFIconSize)];
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, _currentSize, _currentSize)];
     window.windowLevel = UIWindowLevelAlert + 300.0;
     window.backgroundColor = [UIColor clearColor];
     window.rootViewController = [[UIViewController alloc] init];
     window.rootViewController.view.backgroundColor = [UIColor clearColor];
 
-    _mirrorTile = [[SFMinimizedTileView alloc] initWithFrame:CGRectMake(0, 0, SFIconSize, SFIconSize)];
+    _mirrorTile = [[SFMinimizedTileView alloc] initWithFrame:CGRectMake(0, 0, _currentSize, _currentSize)];
     _mirrorTile.layer.shadowOpacity = 0.0; // 和主窗口重叠时不要叠加出更黑的阴影
     [_mirrorTile applyIcon:icon];
     [window.rootViewController.view addSubview:_mirrorTile];
-
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap)];
-    [_mirrorTile addGestureRecognizer:tap];
+    [self attachGesturesToTile:_mirrorTile];
 
     window.hidden = YES;
     self.mirrorWindow = window;
@@ -117,21 +166,29 @@ static const CGFloat SFIconGap  = 10.0;
 
 - (void)applyFrames {
     CGRect frame = self.frame;
+    CGFloat side = frame.size.width;
     self.mirrorWindow.frame = frame;
     self.mirrorTile.frame = CGRectMake(0, 0, frame.size.width, frame.size.height);
     self.tile.frame = CGRectMake(0, 0, frame.size.width, frame.size.height);
-    self.tile.iconView.layer.cornerRadius = frame.size.width * 0.225;
-    self.mirrorTile.iconView.layer.cornerRadius = frame.size.width * 0.225;
+    self.tile.iconView.layer.cornerRadius = side * 0.225;
+    self.mirrorTile.iconView.layer.cornerRadius = side * 0.225;
 }
 
 #pragma mark - 布局
 
 - (void)layoutInSlot {
+    if (self.collapsed) return;   // 收纳态贴在把手上，不参与槽位排布
+
+    CGFloat size = [self preferredSize];
+    self.currentSize = size;
+
     CGSize screen = SFScreenBounds().size;
-    CGFloat margin = 12.0;
-    CGFloat x = self.alignRight ? screen.width - SFIconSize - margin : margin;
-    CGFloat y = SFTopInset() + margin + self.slot * (SFIconSize + SFIconGap);
-    self.frame = CGRectMake(x, y, SFIconSize, SFIconSize);
+    CGFloat x = self.alignRight ? screen.width - size - SFIconMargin : SFIconMargin;
+    CGFloat y = [self savedY];
+    if (isnan(y)) y = [self defaultYForSize:size];
+    y = MAX(SFTopInset() + 4.0, MIN(y, screen.height - size - 60.0));
+
+    self.frame = CGRectMake(x, y, size, size);
     [self applyFrames];
 }
 
@@ -144,6 +201,7 @@ static const CGFloat SFIconGap  = 10.0;
 
 - (void)present {
     if (self.removed) return;
+    self.collapsed = NO;
     [self layoutInSlot];
 
     self.hidden = NO;
@@ -160,20 +218,14 @@ static const CGFloat SFIconGap  = 10.0;
         self.mirrorWindow.alpha = 1.0;
         self.mirrorWindow.transform = CGAffineTransformIdentity;
     } completion:nil];
-}
 
-- (void)handleTap {
-    if (self.onTap) self.onTap(self);
-}
-
-- (void)handleLongPress:(UILongPressGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateBegan) return;
-    if (self.onLongPress) self.onLongPress(self);
+    [self scheduleAutoHide];
 }
 
 - (void)remove {
     if (self.removed) return;
     self.removed = YES;
+    [self cancelAutoHide];
 
     [UIView animateWithDuration:0.15 animations:^{
         self.alpha = 0.0;
@@ -188,6 +240,145 @@ static const CGFloat SFIconGap  = 10.0;
         @try { self.windowScene = nil; } @catch (NSException *e) {}
         self.rootViewController = nil;
     }];
+}
+
+#pragma mark - 自动收纳到把手
+
+- (void)cancelAutoHide {
+    [self.autoHideTimer invalidate];
+    self.autoHideTimer = nil;
+}
+
+- (void)scheduleAutoHide {
+    [self cancelAutoHide];
+    if (self.removed || self.collapsed) return;
+    CGFloat delay = [SFPreferences floatForKey:@"SFMinimizedIconAutoHideDelay"
+                                      fallback:SFMinimizedAutoHideDelay];
+    if (delay <= 0.5) return;   // 0 = 不自动收纳
+    self.autoHideTimer = [NSTimer scheduledTimerWithTimeInterval:delay
+                                                         target:self
+                                                       selector:@selector(autoHideFired)
+                                                       userInfo:nil
+                                                        repeats:NO];
+}
+
+- (void)autoHideFired {
+    self.autoHideTimer = nil;
+    [self collapseIntoHandleAnimated];
+}
+
+- (void)collapseIntoHandleAnimated {
+    if (self.removed || self.collapsed) return;
+    self.collapsed = YES;
+
+    CGSize screen = SFScreenBounds().size;
+    CGRect pill = [SFEdgeHandleWindow pillScreenFrame];
+    CGPoint center = CGPointMake(screen.width - 20.0, screen.height / 2.0);
+    if (pill.size.width > 0) {
+        center = CGPointMake(CGRectGetMidX(pill), CGRectGetMidY(pill));
+    }
+    CGFloat size = SFCollapsedSize;
+    CGRect target = CGRectMake(center.x - size / 2.0, center.y - size / 2.0, size, size);
+
+    [UIView animateWithDuration:0.3 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.2
+                        options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        self.frame = target;
+        self.mirrorWindow.frame = target;
+        self.alpha = 0.92;
+        self.mirrorWindow.alpha = 0.92;
+        [self applyFrames];
+    } completion:nil];
+}
+
+- (void)expandFromHandleAnimated {
+    if (self.removed || !self.collapsed) return;
+    self.collapsed = NO;
+
+    CGFloat size = [self preferredSize];
+    CGSize screen = SFScreenBounds().size;
+    CGFloat x = self.alignRight ? screen.width - size - SFIconMargin : SFIconMargin;
+    CGFloat y = [self savedY];
+    if (isnan(y)) y = [self defaultYForSize:size];
+    y = MAX(SFTopInset() + 4.0, MIN(y, screen.height - size - 60.0));
+    CGRect target = CGRectMake(x, y, size, size);
+
+    [UIView animateWithDuration:0.3 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.2
+                        options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        self.frame = target;
+        self.mirrorWindow.frame = target;
+        self.alpha = 1.0;
+        self.mirrorWindow.alpha = 1.0;
+        [self applyFrames];
+    } completion:nil];
+
+    [self scheduleAutoHide];
+}
+
+#pragma mark - 手势
+
+- (void)handleTap {
+    [self cancelAutoHide];
+    if (self.collapsed) {
+        // 收纳在把手上时点一下：先弹回正常大小，再把小窗还原
+        [self expandFromHandleAnimated];
+    }
+    if (self.onTap) self.onTap(self);
+}
+
+- (void)handleLongPress:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    [self cancelAutoHide];
+    if (self.onLongPress) self.onLongPress(self);
+}
+
+- (void)handlePan:(UIPanGestureRecognizer *)gesture {
+    UIView *reference = SFFixedReferenceView();
+    CGPoint point = reference ? [gesture locationInView:reference] : [gesture locationInView:nil];
+
+    switch (gesture.state) {
+        case UIGestureRecognizerStateBegan: {
+            [self cancelAutoHide];
+            if (self.collapsed) [self expandFromHandleAnimated];
+            self.dragging = YES;
+            self.dragStartCenter = self.center;
+            self.dragStartPoint = point;
+            [UIView animateWithDuration:0.12 animations:^{
+                self.transform = CGAffineTransformMakeScale(1.06, 1.06);
+                self.mirrorWindow.transform = self.transform;
+            }];
+            break;
+        }
+
+        case UIGestureRecognizerStateChanged: {
+            if (!self.dragging) break;
+            CGFloat size = self.frame.size.width;
+            CGSize screen = SFScreenBounds().size;
+            CGPoint center = self.dragStartCenter;
+            // 只在垂直方向动：贴边图标横向乱跑很容易变成误触
+            center.y += point.y - self.dragStartPoint.y;
+            center.y = MAX(SFTopInset() + size / 2.0 + 4.0,
+                           MIN(center.y, screen.height - size / 2.0 - 40.0));
+            self.center = center;
+            self.mirrorWindow.center = center;
+            break;
+        }
+
+        case UIGestureRecognizerStateEnded:
+        case UIGestureRecognizerStateCancelled: {
+            if (!self.dragging) break;
+            self.dragging = NO;
+            [UIView animateWithDuration:0.18 animations:^{
+                self.transform = CGAffineTransformIdentity;
+                self.mirrorWindow.transform = CGAffineTransformIdentity;
+            }];
+            [self saveY:self.frame.origin.y];
+            [self scheduleAutoHide];
+            break;
+        }
+
+        default:
+            break;
+    }
 }
 
 @end

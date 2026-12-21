@@ -250,6 +250,10 @@ static void SFRespring(void) {
         [specs addObject:[self switchRow:@"右缘把手" key:@"SFEnableEdgeHandle" fallback:YES]];
         [specs addObject:[self sliderRow:@"把手透明度" key:@"SFEdgeHandleAlpha"
                                 fallback:0.35 min:0.05 max:1.0 interval:0.05]];
+        [specs addObject:[self segmentRow:@"把手颜色" key:@"SFEdgeHandleColor"
+                                   values:@[@"#FFFFFF", @"#C8C8C8", @"#3C9DFF", @"#38D39F", @"#FFCC33"]
+                                   titles:@[@"白", @"灰", @"蓝", @"绿", @"黄"]
+                                 fallback:@"#FFFFFF"]];
         [specs addObject:[self switchRow:@"桌面多指双击" key:@"SFEnableSummonGesture" fallback:YES]];
         [specs addObject:[self switchRow:@"图标长按「悬浮启动」" key:@"SFEnableIconMenu" fallback:YES]];
         [specs addObject:[self segmentRow:@"手指数" key:@"SFSummonTouchCount"
@@ -261,6 +265,15 @@ static void SFRespring(void) {
                               footer:@"小窗比例和屏幕完全一致，App 画面正好铺满、没有黑边，所以只需要调宽度。\n只影响之后新打开的小窗；已有小窗拖右下角即可等比例缩放。\n关闭小窗：在卡片最底部往上划（或双指长按）。"]];
         [specs addObject:[self sliderRow:@"宽度占屏比" key:@"SFWindowWidthRatio"
                                 fallback:0.62 min:0.3 max:0.95 interval:0.01]];
+
+        [specs addObject:[self group:@"缩小图标"
+                              footer:@"缩成图标后可以上下拖动，避开别的 App 的关键按钮；拖动后的位置会记住。\n「无操作自动收纳」到时间后图标会缩进右缘把手（或左上角把手位置），点一下立刻还原。"]];
+        [specs addObject:[self sliderRow:@"图标大小" key:@"SFMinimizedIconSize"
+                                fallback:52 min:36 max:84 interval:1]];
+        [specs addObject:[self segmentRow:@"无操作自动收纳" key:@"SFMinimizedIconAutoHideDelay"
+                                   values:@[@0, @5, @10, @30, @60]
+                                   titles:@[@"关", @"5 秒", @"10 秒", @"30 秒", @"60 秒"]
+                                 fallback:@10]];
 
         [specs addObject:[self group:@"窗口行为"
                               footer:@"键盘 / 相机走独立高层级窗口，小窗里才能正常打字和扫码。"]];

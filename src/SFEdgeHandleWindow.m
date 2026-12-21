@@ -11,7 +11,33 @@
 @property (nonatomic) CGPoint panStartPoint;
 @end
 
+static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
+    if (hex.length == 0) return fallback;
+    NSString *clean = [hex stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    clean = [clean stringByReplacingOccurrencesOfString:@"#" withString:@""];
+    if (clean.length == 8) clean = [clean substringFromIndex:2];   // 忽略 alpha 通道
+    if (clean.length != 6) return fallback;
+    unsigned int value = 0;
+    NSScanner *scanner = [NSScanner scannerWithString:clean];
+    if (![scanner scanHexInt:&value]) return fallback;
+    return [UIColor colorWithRed:((value >> 16) & 0xFF) / 255.0
+                           green:((value >> 8) & 0xFF) / 255.0
+                            blue:(value & 0xFF) / 255.0
+                           alpha:1.0];
+}
+
 @implementation SFEdgeHandleWindow
+
++ (CGRect)pillScreenFrame {
+    SFEdgeHandleWindow *handle = [SFEdgeHandleWindow sharedHandle];
+    if (!handle || !handle.pill) return CGRectZero;
+    CGRect rect = [handle.rootViewController.view convertRect:handle.pill.bounds
+                                                     fromView:handle.pill];
+    if (handle.screen) {
+        rect = [handle convertRect:rect toCoordinateSpace:handle.screen.coordinateSpace];
+    }
+    return rect;
+}
 
 + (instancetype)sharedHandle {
     static SFEdgeHandleWindow *handle;
@@ -122,6 +148,19 @@
 
     // 关掉把手不等于彻底消失：缩成一个小点，触摸区仍然是 44pt，
     // 这样即使手势失效也不会把自己锁在外面。
+    // 颜色自定义：整条把手（含描边、箭头）都跟着变
+    NSString *hex = [SFPreferences stringForKey:@"SFEdgeHandleColor" fallback:SFEdgeHandleColorDefault];
+    UIColor *tint = SFColorFromHex(hex, [UIColor whiteColor]);
+    UIImageView *tintGlyph = [self.pill viewWithTag:2001];
+    if (enabled) {
+        self.pill.backgroundColor = [tint colorWithAlphaComponent:0.34];
+        self.pill.layer.borderColor = [tint colorWithAlphaComponent:0.5].CGColor;
+        tintGlyph.tintColor = [tint colorWithAlphaComponent:0.95];
+    } else {
+        self.pill.backgroundColor = [tint colorWithAlphaComponent:0.25];
+        self.pill.layer.borderColor = [tint colorWithAlphaComponent:0.3].CGColor;
+    }
+
     CGFloat width = enabled ? SFEdgeHandleWidth : 4.0;
     CGFloat height = enabled ? SFEdgeHandleHeight : 26.0;
     CGFloat hitWidth = self.bounds.size.width;
