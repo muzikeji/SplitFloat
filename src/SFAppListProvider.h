@@ -9,6 +9,7 @@
 @interface SFAppListProvider : NSObject
 
 + (NSArray<SFAppInfo *> *)allUserApps;      // 已排序，最近用过的排最前
++ (NSArray<NSString *> *)recentBundleIdentifiers;
 + (void)rememberBundleIdentifier:(NSString *)bundleIdentifier;
 
 @end
