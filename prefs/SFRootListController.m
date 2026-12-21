@@ -13,7 +13,7 @@
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 @end
 
-static NSString *const kSFVersion = @"2.9.0";
+static NSString *const kSFVersion = @"3.0.0";
 
 // 在设置里直接做自检：设置面板本身能加载（说明 bundle 没问题），
 // 那就让它替我们去查「插件本体到底有没有被 SpringBoard 加载」。
@@ -268,6 +268,14 @@ static void SFRespring(void) {
         [specs addObject:[self switchRow:@"键盘 / 相机独立图层" key:@"SFEnableExternalLayerWindow" fallback:YES]];
         [specs addObject:[self switchRow:@"小窗压过系统弹窗" key:@"SFHighWindowLevel" fallback:YES]];
         [specs addObject:[self switchRow:@"关闭小窗时结束 App" key:@"SFKillAppOnClose" fallback:NO]];
+        [specs addObject:[self segmentRow:@"缩小时的图标位置" key:@"SFMinimizeTopRight"
+                                   values:@[@1, @0]
+                                   titles:@[@"右上角", @"左上角"]
+                                 fallback:@1]];
+        [specs addObject:[self segmentRow:@"最多同时小窗" key:@"SFMaxWindows"
+                                   values:@[@3, @4, @5]
+                                   titles:@[@"3 个", @"4 个", @"5 个"]
+                                 fallback:@5]];
         [specs addObject:[self group:@"实验"
                               footer:@"后台渲染：拦截系统的场景去激活，让小窗里的 App 真正出画面。默认关闭，开启后如果 SpringBoard 变得不稳定就先关掉它。"]];
         [specs addObject:[self switchRow:@"后台渲染（场景保活）" key:@"SFEnableKeepAlive" fallback:NO]];

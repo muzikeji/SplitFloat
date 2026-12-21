@@ -1,6 +1,7 @@
 #import "SFWindowManager.h"
 #import "SFDiagnostics.h"
 #import "SFFloatingWindow.h"
+#import "SFMinimizedIconWindow.h"
 #import "SFEdgeHandleWindow.h"
 #import "SFAppPickerViewController.h"
 #import "SFSettingsViewController.h"
@@ -14,6 +15,7 @@
 @interface SFWindowManager ()
 @property (nonatomic, strong) NSMutableDictionary<NSString *, SFFloatingWindow *> *windows;
 @property (nonatomic, strong) NSMutableArray<NSString *> *openOrder;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, SFMinimizedIconWindow *> *minimizedIcons;
 @property (nonatomic, strong) UIWindow *pickerWindow;
 @property (nonatomic, strong) UIWindow *settingsWindow;
 @property (nonatomic, strong) UIWindow *diagnosticsWindow;
@@ -52,6 +54,7 @@
     if (self) {
         _windows = [NSMutableDictionary dictionary];
         _openOrder = [NSMutableArray array];
+        _minimizedIcons = [NSMutableDictionary dictionary];
         _summonViews = [NSHashTable weakObjectsHashTable];
         _summonGestures = [NSMutableArray array];
     }
@@ -70,7 +73,7 @@
     self.started = YES;
 
     SFLog(@"加载完成，等待 SpringBoard 就绪");
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         SFFileLog(@"入口状态：把手=%@ 手势=%@（%@ 指）",
                   [SFPreferences boolForKey:@"SFEnableEdgeHandle" fallback:YES] ? @"开" : @"关",
@@ -467,51 +470,129 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 
 #pragma mark - 小窗
 
+- (NSInteger)maxWindows {
+    NSInteger value = [SFPreferences integerForKey:@"SFMaxWindows" fallback:5];
+    if (value < 1) value = 5;
+    return MIN(value, 8);
+}
+
 - (void)openAppInfo:(SFAppInfo *)info {
     if (info.bundleIdentifier.length == 0) return;
+    NSString *bundleIdentifier = info.bundleIdentifier;
 
-    SFFloatingWindow *existing = self.windows[info.bundleIdentifier];
+    SFFloatingWindow *existing = self.windows[bundleIdentifier];
     if (existing) {
+        if (self.minimizedIcons[bundleIdentifier]) [self restoreWindowForBundleIdentifier:bundleIdentifier];
         [existing present];
         [self restack];
         return;
     }
 
-    [[SFDiagnostics shared] rememberProbeBundleIdentifier:info.bundleIdentifier];
+    // 超过上限就先关掉最早打开的那个，保证新窗口总能开出来
+    NSInteger maxWindows = [self maxWindows];
+    while (self.openOrder.count >= (NSUInteger)maxWindows) {
+        NSString *oldest = self.openOrder.firstObject;
+        if (oldest.length == 0) break;
+        SFFileLog(@"超出上限 %ld，收起最早的小窗 %@", (long)maxWindows, oldest);
+        [self closeFloatingWindowForBundleIdentifier:oldest];
+    }
+
+    [[SFDiagnostics shared] rememberProbeBundleIdentifier:bundleIdentifier];
 
     SFFloatingWindow *window = [[SFFloatingWindow alloc] initWithAppInfo:info];
-    window.levelOffset = (CGFloat)self.windows.count;
+    window.levelOffset = (CGFloat)self.openOrder.count;
 
     __weak typeof(self) weakSelf = self;
     window.onClose = ^(SFFloatingWindow *closing) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
-        NSString *bundleIdentifier = closing.appInfo.bundleIdentifier;
-        [self.windows removeObjectForKey:bundleIdentifier];
-        [self.openOrder removeObject:bundleIdentifier];
+        NSString *identifier = closing.appInfo.bundleIdentifier;
+        [self.windows removeObjectForKey:identifier];
+        [self.openOrder removeObject:identifier];
+        [self removeMinimizedIconForBundleIdentifier:identifier];
         [self restack];
-
         if ([SFPreferences boolForKey:@"SFKillAppOnClose" fallback:NO]) {
-            [SFSceneRegistry terminateBundleIdentifier:bundleIdentifier];
+            [SFSceneRegistry terminateBundleIdentifier:identifier];
         }
     };
 
     window.onOpenNative = ^(SFFloatingWindow *opening) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
-        NSString *bundleIdentifier = opening.appInfo.bundleIdentifier;
-        // 先把小窗收掉（释放图层宿主），再让 App 自己以原生全屏出现
-        [self closeFloatingWindowForBundleIdentifier:bundleIdentifier];
-        [SFSceneRegistry openNatively:bundleIdentifier];
+        NSString *identifier = opening.appInfo.bundleIdentifier;
+        [self closeFloatingWindowForBundleIdentifier:identifier];
+        [SFSceneRegistry openNatively:identifier];
     };
 
-    self.windows[info.bundleIdentifier] = window;
-    [self.openOrder addObject:info.bundleIdentifier];
+    window.onMinimize = ^(SFFloatingWindow *minimizing) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        [self minimizeWindow:minimizing];
+    };
+
+    self.windows[bundleIdentifier] = window;
+    [self.openOrder addObject:bundleIdentifier];
 
     [window present];
     [self restack];
 
-    SFLog(@"打开小窗 %@（当前 %lu 个）", info.bundleIdentifier, (unsigned long)self.windows.count);
+    SFLog(@"打开小窗 %@（当前 %lu 个）", bundleIdentifier, (unsigned long)self.windows.count);
+}
+
+#pragma mark - 缩小到角落图标
+
+- (void)minimizeWindow:(SFFloatingWindow *)window {
+    NSString *bundleIdentifier = window.appInfo.bundleIdentifier;
+    if (bundleIdentifier.length == 0) return;
+
+    [window hideForMinimize];
+    if (self.minimizedIcons[bundleIdentifier]) return;
+
+    SFMinimizedIconWindow *icon = [[SFMinimizedIconWindow alloc] initWithAppInfo:window.appInfo];
+    __weak typeof(self) weakSelf = self;
+    icon.onTap = ^(SFMinimizedIconWindow *tapped) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        [self restoreWindowForBundleIdentifier:tapped.appInfo.bundleIdentifier];
+    };
+    self.minimizedIcons[bundleIdentifier] = icon;
+    [icon present];
+    [self layoutMinimizedIcons];
+    SFLog(@"%@ 已缩成角落图标", bundleIdentifier);
+}
+
+- (void)restoreWindowForBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return;
+    SFFloatingWindow *window = self.windows[bundleIdentifier];
+    SFMinimizedIconWindow *icon = self.minimizedIcons[bundleIdentifier];
+    if (icon) {
+        [icon remove];
+        [self.minimizedIcons removeObjectForKey:bundleIdentifier];
+        [self layoutMinimizedIcons];
+    }
+    if (!window) return;
+    [window showFromMinimize];
+    [self restack];
+}
+
+- (void)removeMinimizedIconForBundleIdentifier:(NSString *)bundleIdentifier {
+    SFMinimizedIconWindow *icon = self.minimizedIcons[bundleIdentifier];
+    if (!icon) return;
+    [icon remove];
+    [self.minimizedIcons removeObjectForKey:bundleIdentifier];
+    [self layoutMinimizedIcons];
+}
+
+- (void)layoutMinimizedIcons {
+    BOOL alignRight = [SFPreferences boolForKey:@"SFMinimizeTopRight" fallback:YES];
+    NSUInteger slot = 0;
+    for (NSString *bundleIdentifier in self.openOrder) {
+        SFMinimizedIconWindow *icon = self.minimizedIcons[bundleIdentifier];
+        if (!icon) continue;
+        icon.slot = slot++;
+        icon.alignRight = alignRight;
+        [icon layoutInSlot];
+    }
 }
 
 - (void)openFloatingForBundleIdentifier:(NSString *)bundleIdentifier {
@@ -525,6 +606,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 }
 
 - (void)closeFloatingWindowForBundleIdentifier:(NSString *)bundleIdentifier {
+    [self removeMinimizedIconForBundleIdentifier:bundleIdentifier];
     SFFloatingWindow *window = self.windows[bundleIdentifier];
     if (!window) return;
     [window dismiss];
@@ -537,6 +619,10 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     for (SFFloatingWindow *window in self.windows.allValues) {
         [window dismiss];
     }
+    for (SFMinimizedIconWindow *icon in self.minimizedIcons.allValues) {
+        [icon remove];
+    }
+    [self.minimizedIcons removeAllObjects];
     [self.windows removeAllObjects];
     [self.openOrder removeAllObjects];
 }

@@ -5,32 +5,31 @@
 #import "SFUtil.h"
 #import "SFConfig.h"
 
+static const CGFloat SFStripHeight = 30.0;
+static const CGFloat SFMinimizeHitSize = 44.0;
+static const CGFloat SFCornerHitSize = 48.0;
+
 @interface SFFloatingWindow ()
 @property (nonatomic, strong, readwrite) SFAppInfo *appInfo;
 @property (nonatomic, strong) SFSceneHost *sceneHost;
 
-@property (nonatomic, strong) UIView *shadowView;
-@property (nonatomic, strong) UIView *contentView;
-@property (nonatomic, strong) UIView *titleBar;
-@property (nonatomic, strong) UIImageView *iconView;
-@property (nonatomic, strong) UILabel *titleLabel;
-@property (nonatomic, strong) UIButton *closeButton;
-@property (nonatomic, strong) UIButton *collapseButton;
-@property (nonatomic, strong) UIButton *expandButton;
+@property (nonatomic, strong) UIView *cardView;
 @property (nonatomic, strong) UIView *sceneContainer;
-@property (nonatomic, strong) UIView *resizeHandle;
+@property (nonatomic, strong) UIView *topStrip;
+@property (nonatomic, strong) UIView *grabber;
+@property (nonatomic, strong) UIImageView *miniIcon;
+@property (nonatomic, strong) UILabel *miniLabel;
+@property (nonatomic, strong) UIView *minimizeHit;
+@property (nonatomic, strong) UIView *cornerHandle;
+@property (nonatomic, strong) UIImageView *cornerGlyph;
+@property (nonatomic, strong) UIView *loadingView;
 @property (nonatomic, strong) UILabel *hintLabel;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 
-@property (nonatomic) CGRect expandedFrame;
 @property (nonatomic) CGRect panStartFrame;
 @property (nonatomic) CGPoint panStartPoint;
-@property (nonatomic) BOOL collapsed;
-@property (nonatomic) BOOL fullscreen;
-
-- (void)handleLayersUpdated:(NSUInteger)count;
-- (void)updateContentLayout;
 @property (nonatomic) BOOL started;
+@property (nonatomic) BOOL minimized;
 
 @end
 
@@ -62,87 +61,125 @@
 }
 
 - (void)buildChrome {
-    _shadowView = [[UIView alloc] init];
-    _shadowView.backgroundColor = [UIColor blackColor];
-    _shadowView.layer.cornerRadius = SFWindowCornerRadius;
-    _shadowView.layer.shadowColor = [UIColor blackColor].CGColor;
-    _shadowView.layer.shadowOpacity = 0.35;
-    _shadowView.layer.shadowRadius = 18.0;
-    _shadowView.layer.shadowOffset = CGSizeMake(0, 8);
-    _shadowView.layer.masksToBounds = NO;
-    [self.rootViewController.view addSubview:_shadowView];
+    UIView *host = self.rootViewController.view;
 
-    _contentView = [[UIView alloc] init];
-    _contentView.backgroundColor = [UIColor blackColor];
-    _contentView.layer.cornerRadius = SFWindowCornerRadius;
-    _contentView.layer.masksToBounds = YES;
-    [_shadowView addSubview:_contentView];
+    _cardView = [[UIView alloc] initWithFrame:self.bounds];
+    _cardView.backgroundColor = [UIColor colorWithWhite:0.06 alpha:1.0];
+    _cardView.layer.cornerRadius = 22.0;
+    _cardView.layer.cornerCurve = kCACornerCurveContinuous;
+    _cardView.layer.masksToBounds = YES;
+    _cardView.layer.borderWidth = 0.5;
+    _cardView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.12].CGColor;
+    [host addSubview:_cardView];
 
-    _titleBar = [[UIView alloc] init];
-    _titleBar.backgroundColor = [UIColor colorWithRed:0.11 green:0.11 blue:0.12 alpha:0.98];
-    [_contentView addSubview:_titleBar];
-
-    _iconView = [[UIImageView alloc] init];
-    _iconView.contentMode = UIViewContentModeScaleAspectFit;
-    _iconView.image = self.appInfo.icon ?: [SFAppInfo iconForBundleIdentifier:self.appInfo.bundleIdentifier];
-    _iconView.layer.cornerRadius = 4.0;
-    _iconView.layer.masksToBounds = YES;
-    [_titleBar addSubview:_iconView];
-
-    _titleLabel = [[UILabel alloc] init];
-    _titleLabel.textColor = [UIColor colorWithWhite:0.95 alpha:1.0];
-    _titleLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
-    _titleLabel.text = self.appInfo.displayName ?: self.appInfo.bundleIdentifier;
-    _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-    [_titleBar addSubview:_titleLabel];
-
-    _closeButton   = [self chromeButtonWithSymbol:@"xmark" action:@selector(handleCloseTap:)];
-    _collapseButton = [self chromeButtonWithSymbol:@"minus" action:@selector(handleCollapseTap:)];
-    _expandButton  = [self chromeButtonWithSymbol:@"arrow.up.left.and.arrow.down.right" action:@selector(handleExpandTap:)];
-    [_titleBar addSubview:_closeButton];
-    [_titleBar addSubview:_collapseButton];
-    [_titleBar addSubview:_expandButton];
-
-    _sceneContainer = [[UIView alloc] init];
+    _sceneContainer = [[UIView alloc] initWithFrame:_cardView.bounds];
     _sceneContainer.backgroundColor = [UIColor blackColor];
     _sceneContainer.clipsToBounds = YES;
-    [_contentView addSubview:_sceneContainer];
+    _sceneContainer.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [_cardView addSubview:_sceneContainer];
 
-    _hintLabel = [[UILabel alloc] init];
-    _hintLabel.textColor = [UIColor colorWithWhite:0.75 alpha:1.0];
-    _hintLabel.font = [UIFont systemFontOfSize:12.0];
+    // 顶部只有一条很细的抓取条：拖动移动，轻点放大，右上角轻点缩成图标
+    _topStrip = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.bounds.size.width, SFStripHeight)];
+    _topStrip.backgroundColor = [UIColor clearColor];
+    _topStrip.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [_cardView addSubview:_topStrip];
+
+    CAGradientLayer *shade = [CAGradientLayer layer];
+    shade.colors = @[(id)[UIColor colorWithWhite:0.0 alpha:0.55].CGColor,
+                     (id)[UIColor colorWithWhite:0.0 alpha:0.0].CGColor];
+    shade.startPoint = CGPointMake(0.5, 0.0);
+    shade.endPoint = CGPointMake(0.5, 1.0);
+    [_topStrip.layer addSublayer:shade];
+
+    _grabber = [[UIView alloc] initWithFrame:CGRectMake(0, 7, 34, 4)];
+    _grabber.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+    _grabber.layer.cornerRadius = 2.0;
+    _grabber.userInteractionEnabled = NO;
+    [_topStrip addSubview:_grabber];
+
+    _miniIcon = [[UIImageView alloc] initWithFrame:CGRectMake(10, 8, 14, 14)];
+    _miniIcon.contentMode = UIViewContentModeScaleAspectFit;
+    _miniIcon.image = self.appInfo.icon ?: [SFAppInfo iconForBundleIdentifier:self.appInfo.bundleIdentifier];
+    _miniIcon.layer.cornerRadius = 3.5;
+    _miniIcon.layer.masksToBounds = YES;
+    _miniIcon.alpha = 0.9;
+    _miniIcon.userInteractionEnabled = NO;
+    [_topStrip addSubview:_miniIcon];
+
+    _miniLabel = [[UILabel alloc] initWithFrame:CGRectMake(28, 0, 120, SFStripHeight)];
+    _miniLabel.text = self.appInfo.displayName ?: self.appInfo.bundleIdentifier;
+    _miniLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.75];
+    _miniLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightMedium];
+    _miniLabel.userInteractionEnabled = NO;
+    [_topStrip addSubview:_miniLabel];
+
+    _minimizeHit = [[UIView alloc] initWithFrame:CGRectMake(self.bounds.size.width - SFMinimizeHitSize, 0,
+                                                           SFMinimizeHitSize, SFStripHeight)];
+    _minimizeHit.backgroundColor = [UIColor clearColor];
+    _minimizeHit.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [_topStrip addSubview:_minimizeHit];
+
+    _loadingView = [[UIView alloc] initWithFrame:_sceneContainer.bounds];
+    _loadingView.backgroundColor = [UIColor clearColor];
+    _loadingView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [_sceneContainer addSubview:_loadingView];
+
+    _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    _spinner.color = [UIColor colorWithWhite:0.9 alpha:1.0];
+    [_spinner startAnimating];
+    [_loadingView addSubview:_spinner];
+
+    _hintLabel = [[UILabel alloc] initWithFrame:CGRectMake(18, 0, _loadingView.bounds.size.width - 36, 120)];
+    _hintLabel.textColor = [UIColor colorWithWhite:0.85 alpha:1.0];
+    _hintLabel.font = [UIFont systemFontOfSize:12.5];
     _hintLabel.numberOfLines = 0;
     _hintLabel.textAlignment = NSTextAlignmentCenter;
     _hintLabel.text = @"正在启动…";
-    [_sceneContainer addSubview:_hintLabel];
+    _hintLabel.userInteractionEnabled = YES;
+    [_loadingView addSubview:_hintLabel];
 
-    _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    _spinner.color = [UIColor colorWithWhite:0.8 alpha:1.0];
-    [_spinner startAnimating];
-    [_sceneContainer addSubview:_spinner];
+    _cornerHandle = [[UIView alloc] initWithFrame:CGRectMake(self.bounds.size.width - SFCornerHitSize,
+                                                            self.bounds.size.height - SFCornerHitSize,
+                                                            SFCornerHitSize, SFCornerHitSize)];
+    _cornerHandle.backgroundColor = [UIColor clearColor];
+    _cornerHandle.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
+    [_cardView addSubview:_cornerHandle];
 
-    _resizeHandle = [[UIView alloc] init];
-    _resizeHandle.backgroundColor = [UIColor clearColor];
-    UIImageView *glyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrow.down.right"]];
-    glyph.tintColor = [UIColor colorWithWhite:0.75 alpha:0.9];
-    glyph.tag = 1001;
-    glyph.contentMode = UIViewContentModeCenter;
-    [_resizeHandle addSubview:glyph];
-    [_contentView addSubview:_resizeHandle];
+    _cornerGlyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrow.down.right"]];
+    _cornerGlyph.tintColor = [UIColor colorWithWhite:1.0 alpha:0.45];
+    _cornerGlyph.contentMode = UIViewContentModeBottomRight;
+    _cornerGlyph.frame = CGRectMake(10, 10, 22, 22);
+    _cornerGlyph.alpha = 0.0;
+    [_cornerHandle addSubview:_cornerGlyph];
 }
 
-- (UIButton *)chromeButtonWithSymbol:(NSString *)symbol action:(SEL)action {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    UIImage *image = [UIImage systemImageNamed:symbol];
-    if (!image) image = [UIImage systemImageNamed:@"circle.fill"];
-    UIImageSymbolConfiguration *config =
-        [UIImageSymbolConfiguration configurationWithPointSize:10.0 weight:UIImageSymbolWeightBold];
-    [button setImage:[image imageByApplyingSymbolConfiguration:config] forState:UIControlStateNormal];
-    button.tintColor = [UIColor colorWithWhite:0.85 alpha:1.0];
-    button.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
-    button.layer.cornerRadius = 9.0;
-    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    return button;
+- (void)layoutChrome {
+    _cardView.frame = self.bounds;
+    _sceneContainer.frame = _cardView.bounds;
+
+    CGFloat width = self.bounds.size.width;
+    CGFloat height = self.bounds.size.height;
+    _topStrip.frame = CGRectMake(0, 0, width, SFStripHeight);
+    _grabber.center = CGPointMake(width / 2.0, 9.0);
+    _minimizeHit.frame = CGRectMake(width - SFMinimizeHitSize, 0, SFMinimizeHitSize, SFStripHeight);
+    _miniLabel.frame = CGRectMake(28, 0, MAX(width - 28 - SFMinimizeHitSize - 6, 20), SFStripHeight);
+    _loadingView.frame = _sceneContainer.bounds;
+    _cornerHandle.frame = CGRectMake(width - SFCornerHitSize, height - SFCornerHitSize,
+                                     SFCornerHitSize, SFCornerHitSize);
+    _hintLabel.frame = CGRectMake(18, CGRectGetMidY(_loadingView.bounds) - 42,
+                                  _loadingView.bounds.size.width - 36, 110);
+    _spinner.center = CGPointMake(_loadingView.bounds.size.width / 2.0,
+                                  CGRectGetMidY(_loadingView.bounds) - 68);
+
+    CALayer *shade = _topStrip.layer.sublayers.firstObject;
+    if ([shade isKindOfClass:[CAGradientLayer class]]) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        shade.frame = _topStrip.bounds;
+        [CATransaction commit];
+    }
+
+    [self updateContentLayout];
 }
 
 #pragma mark - 几何
@@ -159,11 +196,7 @@
     if (originY + height > screen.height - 40.0) {
         originY = MAX(SFTopInset() + 10.0, screen.height - height - 60.0);
     }
-
-    CGRect frame = CGRectMake(originX, originY, width, height);
-    self.expandedFrame = frame;
-    self.frame = frame;
-    [self layoutChrome];
+    self.frame = CGRectMake(originX, originY, width, height);
 }
 
 - (void)setFrame:(CGRect)frame {
@@ -171,41 +204,9 @@
     [self layoutChrome];
 }
 
-- (void)layoutChrome {
-    _shadowView.frame = self.bounds;
-    _contentView.frame = self.bounds;
-
-    CGFloat width = self.bounds.size.width;
-    CGFloat height = self.bounds.size.height;
-    CGFloat barHeight = self.collapsed ? height : SFTitleBarHeight;
-
-    _titleBar.frame = CGRectMake(0, 0, width, barHeight);
-    _iconView.frame = CGRectMake(10, (barHeight - 16) / 2, 16, 16);
-    _titleLabel.frame = CGRectMake(32, 0, MAX(width - 32 - 78, 20), barHeight);
-    _closeButton.frame    = CGRectMake(width - 26, (barHeight - 18) / 2, 18, 18);
-    _collapseButton.frame = CGRectMake(width - 48, (barHeight - 18) / 2, 18, 18);
-    _expandButton.frame   = CGRectMake(width - 70, (barHeight - 18) / 2, 18, 18);
-
-    _sceneContainer.frame = CGRectMake(0, barHeight, width, MAX(height - barHeight, 0));
-    _hintLabel.frame = CGRectMake(18, 0, _sceneContainer.bounds.size.width - 36,
-                                  _sceneContainer.bounds.size.height);
-    _spinner.center = CGPointMake(_sceneContainer.bounds.size.width / 2,
-                                  _sceneContainer.bounds.size.height / 2 - 26);
-
-    _resizeHandle.frame = CGRectMake(width - SFResizeHandleSize, height - SFResizeHandleSize,
-                                     SFResizeHandleSize, SFResizeHandleSize);
-    UIView *glyph = [_resizeHandle viewWithTag:1001];
-    glyph.frame = _resizeHandle.bounds;
-
-    _sceneContainer.hidden = self.collapsed;
-    _resizeHandle.hidden = self.collapsed;
-
-    [self updateContentLayout];
-}
-
-// App 的内容是按整屏尺寸渲染的，这里等比缩放塞进小窗，避免它按小窗尺寸重新排版
+// App 画面按整屏尺寸渲染，这里等比缩放塞进卡片，避免它按小窗尺寸重新排版（也就没有黑边）
 - (void)updateContentLayout {
-    UIView *content = _sceneHost.contentView;
+    UIView *content = self.sceneHost.contentView;
     if (!content) return;
 
     CGSize screen = SFScreenBounds().size;
@@ -213,7 +214,6 @@
     if (screen.width <= 1 || screen.height <= 1 || box.width <= 1 || box.height <= 1) return;
 
     CGFloat scale = MIN(box.width / screen.width, box.height / screen.height);
-
     content.transform = CGAffineTransformIdentity;
     content.bounds = CGRectMake(0, 0, screen.width, screen.height);
     content.center = CGPointMake(box.width / 2.0, box.height / 2.0);
@@ -225,21 +225,30 @@
 - (void)installGestures {
     UIPanGestureRecognizer *movePan = [[UIPanGestureRecognizer alloc] initWithTarget:self
                                                                              action:@selector(handleMovePan:)];
-    [_titleBar addGestureRecognizer:movePan];
+    [_topStrip addGestureRecognizer:movePan];
+
+    UITapGestureRecognizer *stripTap = [[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                              action:@selector(handleExpandTap:)];
+    [_topStrip addGestureRecognizer:stripTap];
+
+    UITapGestureRecognizer *minimizeTap = [[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                                 action:@selector(handleMinimizeTap:)];
+    [_minimizeHit addGestureRecognizer:minimizeTap];
+    [stripTap requireGestureRecognizerToFail:minimizeTap];
 
     UIPanGestureRecognizer *resizePan = [[UIPanGestureRecognizer alloc] initWithTarget:self
                                                                                action:@selector(handleResizePan:)];
-    [_resizeHandle addGestureRecognizer:resizePan];
+    [_cornerHandle addGestureRecognizer:resizePan];
 
-    UITapGestureRecognizer *doubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self
-                                                                               action:@selector(handleTitleDoubleTap:)];
-    doubleTap.numberOfTapsRequired = 2;
-    [_titleBar addGestureRecognizer:doubleTap];
+    UILongPressGestureRecognizer *twoFingerClose =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleTwoFingerClose:)];
+    twoFingerClose.numberOfTouchesRequired = 2;
+    twoFingerClose.minimumPressDuration = 0.35;
+    [_cardView addGestureRecognizer:twoFingerClose];
 
     UITapGestureRecognizer *retryTap = [[UITapGestureRecognizer alloc] initWithTarget:self
-                                                                             action:@selector(handleRetryTap:)];
+                                                                              action:@selector(handleRetryTap:)];
     [_hintLabel addGestureRecognizer:retryTap];
-    _hintLabel.userInteractionEnabled = YES;
 }
 
 - (CGPoint)locationInReferenceSpace:(UIGestureRecognizer *)gesture {
@@ -263,8 +272,6 @@
             CGRect frame = self.panStartFrame;
             frame.origin.x += point.x - self.panStartPoint.x;
             frame.origin.y += point.y - self.panStartPoint.y;
-
-            // 允许贴边藏一半，但不允许整块飞出屏幕
             frame.origin.x = MAX(-frame.size.width + 70.0, MIN(frame.origin.x, screen.width - 70.0));
             frame.origin.y = MAX(SFTopInset() - 6.0, MIN(frame.origin.y, screen.height - 70.0));
             self.frame = frame;
@@ -274,7 +281,6 @@
         case UIGestureRecognizerStateEnded:
         case UIGestureRecognizerStateCancelled:
             [self snapToEdge];
-            if (!self.fullscreen) self.expandedFrame = self.frame;
             break;
 
         default:
@@ -288,15 +294,10 @@
     CGFloat leftGap = frame.origin.x;
     CGFloat rightGap = screen.width - CGRectGetMaxX(frame);
 
-    if (MIN(leftGap, rightGap) < SFSnapThreshold) {
-        CGFloat targetX = (leftGap < rightGap) ? 10.0 : screen.width - frame.size.width - 10.0;
-        frame.origin.x = targetX;
-        [UIView animateWithDuration:0.22
-                              delay:0
-                            options:UIViewAnimationOptionCurveEaseOut
-                         animations:^{
-            self.frame = frame;
-        } completion:nil];
+    if (MIN(leftGap, rightGap) < 40.0 && MIN(leftGap, rightGap) > 0.0) {
+        frame.origin.x = (leftGap < rightGap) ? 10.0 : screen.width - frame.size.width - 10.0;
+        [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{ self.frame = frame; } completion:nil];
     }
 }
 
@@ -308,6 +309,7 @@
             self.panStartFrame = self.frame;
             self.panStartPoint = point;
             [self bringToFront];
+            [UIView animateWithDuration:0.15 animations:^{ self.cornerGlyph.alpha = 0.9; }];
             break;
 
         case UIGestureRecognizerStateChanged: {
@@ -315,10 +317,8 @@
             CGRect frame = self.panStartFrame;
             CGFloat width  = frame.size.width  + (point.x - self.panStartPoint.x);
             CGFloat height = frame.size.height + (point.y - self.panStartPoint.y);
-
             width  = MAX(SFWindowMinWidth,  MIN(width,  screen.width  - frame.origin.x - 8.0));
             height = MAX(SFWindowMinHeight, MIN(height, screen.height - frame.origin.y - 8.0));
-
             frame.size = CGSizeMake(width, height);
             self.frame = frame;
             break;
@@ -326,7 +326,7 @@
 
         case UIGestureRecognizerStateEnded:
         case UIGestureRecognizerStateCancelled:
-            if (!self.fullscreen) self.expandedFrame = self.frame;
+            [UIView animateWithDuration:0.25 animations:^{ self.cornerGlyph.alpha = 0.0; }];
             break;
 
         default:
@@ -334,58 +334,33 @@
     }
 }
 
-- (void)handleTitleDoubleTap:(UITapGestureRecognizer *)gesture {
-    [self toggleCollapsed];
-}
-
-- (void)handleRetryTap:(UITapGestureRecognizer *)gesture {
-    if (_sceneHost && _sceneHost.contentView.subviews.count == 0) [self reload];
-}
-
-#pragma mark - 按钮
-
-- (void)handleCloseTap:(UIButton *)sender {
-    [self dismiss];
-    if (self.onClose) self.onClose(self);
-}
-
-- (void)handleCollapseTap:(UIButton *)sender {
-    [self toggleCollapsed];
-}
-
-// 「放大」= 交给 App 自己原生全屏显示，而不是把小窗撑到满屏
-- (void)handleExpandTap:(UIButton *)sender {
-    NSString *bundleIdentifier = self.appInfo.bundleIdentifier;
-    SFLog(@"%@ 请求切回原生显示", bundleIdentifier);
+- (void)handleExpandTap:(UITapGestureRecognizer *)gesture {
+    SFLog(@"%@ 请求切回原生显示", self.appInfo.bundleIdentifier);
     if (self.onOpenNative) {
         self.onOpenNative(self);
     } else {
-        [SFSceneRegistry openNatively:bundleIdentifier];
+        [SFSceneRegistry openNatively:self.appInfo.bundleIdentifier];
     }
 }
 
-- (void)toggleCollapsed {
-    self.collapsed = !self.collapsed;
-
-    if (self.collapsed) {
-        if (!self.fullscreen) self.expandedFrame = self.frame;
-        CGRect frame = self.frame;
-        frame.size.height = SFTitleBarHeight;
-        self.frame = frame;
+- (void)handleMinimizeTap:(UITapGestureRecognizer *)gesture {
+    if (self.onMinimize) {
+        self.onMinimize(self);
     } else {
-        CGRect frame = self.frame;
-        frame.size = self.expandedFrame.size;
-        if (CGRectGetMaxY(frame) > SFScreenBounds().size.height - 20.0) {
-            frame.origin.y = MAX(SFTopInset(), SFScreenBounds().size.height - frame.size.height - 40.0);
-        }
-        self.frame = frame;
+        [self hideForMinimize];
     }
-    [self layoutChrome];
 }
 
-// 兼容旧调用：现在「放大」一律走原生显示
-- (void)toggleFullscreen {
-    [self handleExpandTap:nil];
+- (void)handleTwoFingerClose:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        SFLog(@"%@ 双指长按关闭", self.appInfo.bundleIdentifier);
+        [self dismiss];
+        if (self.onClose) self.onClose(self);
+    }
+}
+
+- (void)handleRetryTap:(UITapGestureRecognizer *)gesture {
+    if (!self.sceneHost.contentView || self.sceneHost.contentView.subviews.count == 0) [self reload];
 }
 
 #pragma mark - 生命周期
@@ -399,29 +374,31 @@
     self.started = YES;
     self.hidden = NO;
     self.alpha = 0.0;
-    [UIView animateWithDuration:0.18 animations:^{
+    self.transform = CGAffineTransformMakeScale(0.94, 0.94);
+    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
         self.alpha = 1.0;
-    }];
+        self.transform = CGAffineTransformIdentity;
+    } completion:nil];
 
     [self startScene];
 }
 
 - (void)startScene {
-    _sceneHost = [[SFSceneHost alloc] initWithBundleIdentifier:self.appInfo.bundleIdentifier];
+    _spinner.hidden = NO;
+    [_spinner startAnimating];
+    _hintLabel.hidden = NO;
+    _hintLabel.text = @"正在启动…";
+    _loadingView.hidden = NO;
+
+    self.sceneHost = [[SFSceneHost alloc] initWithBundleIdentifier:self.appInfo.bundleIdentifier];
     __weak typeof(self) weakWindow = self;
-    _sceneHost.onLayersUpdated = ^(NSUInteger count) {
+    self.sceneHost.onLayersUpdated = ^(NSUInteger count) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [weakWindow handleLayersUpdated:count];
         });
     };
-
-    _hintLabel.hidden = NO;
-    _hintLabel.text = @"正在启动…";
-    [_spinner startAnimating];
-    _spinner.hidden = NO;
-
     __weak typeof(self) weakSelf = self;
-    [_sceneHost startWithCompletion:^(BOOL ok, NSString *message) {
+    [self.sceneHost startWithCompletion:^(BOOL ok, NSString *message) {
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
@@ -431,65 +408,47 @@
 }
 
 - (void)handleLayersUpdated:(NSUInteger)count {
-    UIView *content = _sceneHost.contentView;
+    UIView *content = self.sceneHost.contentView;
     if (count > 0 && content) {
-        if (content.superview != _sceneContainer) [_sceneContainer addSubview:content];
+        if (content.superview != _sceneContainer) [_sceneContainer insertSubview:content atIndex:0];
         [self updateContentLayout];
-        [_sceneContainer bringSubviewToFront:_hintLabel];
-        _hintLabel.hidden = YES;
+        _loadingView.hidden = YES;
         [_spinner stopAnimating];
-        _spinner.hidden = YES;
         return;
     }
-    if (_sceneContainer.subviews.count <= 2) {
-        _hintLabel.hidden = NO;
-        [_sceneContainer bringSubviewToFront:_hintLabel];
-        _hintLabel.text = @"场景已拿到，但还没有图层\nApp 可能被系统挂起了，点这里重试";
-    }
+    _loadingView.hidden = NO;
+    _hintLabel.text = @"场景拿到了，但还没有画面\n点这里重试";
 }
 
 - (void)handleSceneStartResult:(BOOL)ok message:(NSString *)message {
     [_spinner stopAnimating];
-    _spinner.hidden = YES;
-
-    UIView *content = _sceneHost.contentView;
+    UIView *content = self.sceneHost.contentView;
     if (ok && content && content.subviews.count > 0) {
-        _sceneContainer.backgroundColor = [UIColor blackColor];
-        if (content.superview != _sceneContainer) {
-            [_sceneContainer addSubview:content];
-        }
+        if (content.superview != _sceneContainer) [_sceneContainer insertSubview:content atIndex:0];
         [self updateContentLayout];
-        [_sceneContainer bringSubviewToFront:_hintLabel];
-        _hintLabel.hidden = YES;
-        SFLog(@"%@ 已在小窗中运行（%lu 层）", self.appInfo.bundleIdentifier,
-              (unsigned long)content.subviews.count);
+        _loadingView.hidden = YES;
+        SFLog(@"%@ 已在小窗中运行", self.appInfo.bundleIdentifier);
         return;
     }
 
+    _loadingView.hidden = NO;
     _hintLabel.hidden = NO;
-    [_sceneContainer bringSubviewToFront:_hintLabel];
-    NSString *detail = message;
-    if (!detail.length) {
-        detail = (content && content.subviews.count == 0)
-            ? @"场景拿到了但没有任何图层，App 可能还没渲染完成"
-            : @"未知错误";
-    }
+    NSString *detail = message.length ? message : @"未知错误";
     _hintLabel.text = [NSString stringWithFormat:@"启动失败\n%@\n\n点这里重试", detail];
     SFLog(@"%@ 小窗启动失败: %@", self.appInfo.bundleIdentifier, detail);
 }
 
 - (void)reload {
-    [_sceneHost stop];
-    _sceneHost = nil;
+    [self.sceneHost stop];
+    self.sceneHost = nil;
     for (UIView *sub in [_sceneContainer.subviews copy]) {
-        if (sub != _hintLabel && sub != _spinner) [sub removeFromSuperview];
+        if (sub != _loadingView) [sub removeFromSuperview];
     }
     [self startScene];
 }
 
 - (void)bringToFront {
     self.hidden = NO;
-    // manager 会在需要时统一重排层级，这里先把自己抬到当前最高
     UIWindow *highest = nil;
     for (UIWindow *window in SFAllWindows()) {
         if (window == self) continue;
@@ -500,16 +459,39 @@
     if (highest) self.windowLevel = highest.windowLevel + 1.0;
 }
 
+- (void)hideForMinimize {
+    self.minimized = YES;
+    [UIView animateWithDuration:0.16 animations:^{
+        self.alpha = 0.0;
+        self.transform = CGAffineTransformMakeScale(0.86, 0.86);
+    } completion:^(BOOL finished) {
+        self.hidden = YES;
+        self.transform = CGAffineTransformIdentity;
+    }];
+}
+
+- (void)showFromMinimize {
+    self.minimized = NO;
+    self.hidden = NO;
+    [self bringToFront];
+    self.alpha = 0.0;
+    self.transform = CGAffineTransformMakeScale(0.86, 0.86);
+    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self.alpha = 1.0;
+        self.transform = CGAffineTransformIdentity;
+    } completion:nil];
+    [self updateContentLayout];
+}
+
 - (void)dismiss {
-    if (_sceneHost) [_sceneHost stop];
-    _sceneHost = nil;
+    if (self.sceneHost) [self.sceneHost stop];
+    self.sceneHost = nil;
 
     self.hidden = YES;
     self.alpha = 0.0;
     @try {
         self.windowScene = nil;
     } @catch (NSException *e) {
-        // 老系统不允许置空，忽略
     }
     self.rootViewController = nil;
     SFLog(@"小窗关闭 %@", self.appInfo.bundleIdentifier);

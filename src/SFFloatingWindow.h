@@ -1,6 +1,8 @@
 //
 //  SFFloatingWindow.h
-//  小窗本体：一个高 windowLevel 的 UIWindow，内部叠「标题栏 + 场景容器 + 缩放手柄」。
+//  小窗本体：一张圆角卡片，里面直接放目标 App 的实时画面。
+//  没有标题栏按钮：顶部细条拖动移动 / 轻点放大到原生全屏 / 右上角轻点缩成图标 /
+//  双指长按关闭；右下角拖动改大小。
 //
 
 #import <UIKit/UIKit.h>
@@ -10,15 +12,20 @@
 
 @property (nonatomic, strong, readonly) SFAppInfo *appInfo;
 @property (nonatomic, copy) void (^onClose)(SFFloatingWindow *window);
-// 「放大」交给 App 原生全屏显示，由 manager 负责关窗 + 切 App
+/// 「放大」交给 App 原生全屏显示，由 manager 负责关窗 + 切 App
 @property (nonatomic, copy) void (^onOpenNative)(SFFloatingWindow *window);
+/// 缩成角落小图标
+@property (nonatomic, copy) void (^onMinimize)(SFFloatingWindow *window);
 @property (nonatomic) CGFloat levelOffset;   // 由 manager 分配，保证新开的小窗压住旧的
 
 - (instancetype)initWithAppInfo:(SFAppInfo *)appInfo;
 
-- (void)present;       // 建场景并淡入
-- (void)reload;        // 场景挂了时重来一次
+- (void)present;        // 建场景并淡入
+- (void)reload;         // 场景挂了时重来一次
 - (void)bringToFront;
 - (void)dismiss;
+
+- (void)hideForMinimize;
+- (void)showFromMinimize;
 
 @end

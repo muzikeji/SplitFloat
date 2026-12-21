@@ -70,13 +70,10 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
     [SFSceneRegistry beginManagingBundleIdentifier:self.bundleIdentifier];
 
     if (![SFSceneRegistry isRunning:self.bundleIdentifier]) {
-        // 先挂起态拉起：这样不会把你的界面顶掉，能出场景就最理想
-        SFLog(@"%@ 未运行，先挂起态拉起", self.bundleIdentifier);
+        // 挂起态拉起：App 在后台起来，不抢你的前台界面，画面直接进小窗
+        SFLog(@"%@ 未运行，挂起态拉起（不进前台）", self.bundleIdentifier);
         self.launchedByUs = YES;
-        if (![SFSceneRegistry launchInBackground:self.bundleIdentifier]) {
-            self.launchedToForeground = YES;
-            [SFSceneRegistry launchInForeground:self.bundleIdentifier];
-        }
+        [SFSceneRegistry launchInBackground:self.bundleIdentifier];
     }
 
     [self lookupAttempt:0 completion:completion];
@@ -91,9 +88,9 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
         return;
     }
 
-    // 已在跑的：8 × 0.15s ≈ 1.2s；刚拉起的：30 × 0.2s ≈ 6s（冷启动要等它起来）
-    NSUInteger limit = self.launchedToForeground ? 30 : (self.launchedByUs ? 24 : 8);
-    double interval = self.launchedByUs ? 0.2 : 0.15;
+    // 已经在跑的几乎立刻就能拿到；刚拉起的用 0.1s 快速轮询（原来是 0.2s，明显偏慢）
+    NSUInteger limit = self.launchedToForeground ? 30 : (self.launchedByUs ? 40 : 10);
+    double interval = self.launchedByUs ? 0.1 : 0.08;
 
     // 挂起态拉起的 App 需要断言把它真正唤醒，pid 一出现就抢一次
     if (self.launchedByUs && !self.launchedToForeground) {
@@ -104,19 +101,12 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
         if (existing) [SFSceneRegistry setScene:existing foreground:YES];
     }
 
-    // 挂起态拉起拿不到场景，就退回前台拉一次（会短暂切到 App）
-    if (self.launchedByUs && !self.launchedToForeground && attempt >= 24) {
-        SFLog(@"%@ 挂起态拉不出场景，改为前台启动", self.bundleIdentifier);
-        self.launchedToForeground = YES;
-        [SFSceneRegistry launchInForeground:self.bundleIdentifier];
-        [self lookupAttempt:0 completion:completion];
-        return;
-    }
+
 
     if (attempt >= limit) {
         SFLog(@"%@ 没有找到正在运行中的场景", self.bundleIdentifier);
         if (completion) {
-            completion(NO, @"这个 App 现在没在运行\n\n请先从桌面打开它一次，按 Home 回到桌面后，再选它开小窗");
+            completion(NO, @"这个 App 没能从后台起来\n\n可以再试一次，或先从桌面打开它一次");
         }
         return;
     }

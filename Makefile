@@ -23,6 +23,7 @@ SplitFloat_FILES = Tweak.xm \
 	src/SFPreferences.m \
 	src/SFWindowManager.m \
 	src/SFFloatingWindow.m \
+	src/SFMinimizedIconWindow.m \
 	src/SFEdgeHandleWindow.m \
 	src/SFExternalLayerWindow.m \
 	src/SFSceneRegistry.m \
