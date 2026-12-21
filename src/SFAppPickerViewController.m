@@ -284,7 +284,7 @@ static char kSFHiddenBundleIDKey;
         self.keyboard.frame = CGRectMake(0, self.view.bounds.size.height - height,
                                          self.view.bounds.size.width, height);
         self.searchField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.18];
-    }];
+    } completion:nil];
 }
 
 - (void)hideKeyboard {
@@ -295,7 +295,7 @@ static char kSFHiddenBundleIDKey;
         self.keyboard.frame = CGRectMake(0, self.view.bounds.size.height,
                                          self.view.bounds.size.width, height);
         self.searchField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
-    }];
+    } completion:nil];
 }
 
 - (void)refreshQueryUI {
