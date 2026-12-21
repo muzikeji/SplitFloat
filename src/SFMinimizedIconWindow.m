@@ -305,7 +305,7 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
     self.transform = CGAffineTransformMakeScale(0.8, 0.8);
     self.mirrorWindow.transform = self.transform;
 
-    [UIView animateWithDuration(0.22) animations:^{
+    [UIView animateWithDuration:0.22 animations:^{
         self.alpha = 1.0;
         self.mirrorWindow.alpha = 1.0;
         self.transform = CGAffineTransformIdentity;
