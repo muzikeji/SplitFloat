@@ -199,14 +199,15 @@ void SFWriteHeartbeat(void) {
         [out addObject:[NSString stringWithFormat:@"presenter 可建: %@",
                         (pm && [pm respondsToSelector:NSSelectorFromString(@"createPresenterWithIdentifier:priority:")]) ? @"是" : @"否"]];
 
-        id settings = [scene respondsToSelector:@selector(settings)] ? ((id (*)(id, SEL))objc_msgSend)(scene, @selector(settings)) : nil;
-        if (settings) {
-            if ([settings respondsToSelector:NSSelectorFromString(@"deactivationReasons")]) {
-                unsigned long long reasons = ((unsigned long long (*)(id, SEL))objc_msgSend)(settings, NSSelectorFromString(@"deactivationReasons"));
+        id sceneSettings = [scene respondsToSelector:@selector(settings)]
+            ? ((id (*)(id, SEL))objc_msgSend)(scene, @selector(settings)) : nil;
+        if (sceneSettings) {
+            if ([sceneSettings respondsToSelector:NSSelectorFromString(@"deactivationReasons")]) {
+                unsigned long long reasons = ((unsigned long long (*)(id, SEL))objc_msgSend)(sceneSettings, NSSelectorFromString(@"deactivationReasons"));
                 [out addObject:[NSString stringWithFormat:@"deactivationReasons: %llu", reasons]];
             }
-            if ([settings respondsToSelector:NSSelectorFromString(@"level")]) {
-                double level = ((double (*)(id, SEL))objc_msgSend)(settings, NSSelectorFromString(@"level"));
+            if ([sceneSettings respondsToSelector:NSSelectorFromString(@"level")]) {
+                double level = ((double (*)(id, SEL))objc_msgSend)(sceneSettings, NSSelectorFromString(@"level"));
                 [out addObject:[NSString stringWithFormat:@"level: %.3f", level]];
             }
         }
