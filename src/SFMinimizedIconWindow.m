@@ -108,7 +108,7 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
 
     _appInfo = appInfo;
     _currentSize = initialSize;
-    self.windowLevel = SFWindowLevelBase + 200.0;
+    self.windowLevel = SFWindowLevelBase + 60.0;
     self.backgroundColor = [UIColor clearColor];
     self.rootViewController = [[UIViewController alloc] init];
     self.rootViewController.view.backgroundColor = [UIColor clearColor];
@@ -147,7 +147,7 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
 
 - (void)buildMirrorWindowWithIcon:(UIImage *)icon {
     UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, _currentSize, _currentSize)];
-    window.windowLevel = UIWindowLevelAlert + 300.0;
+    window.windowLevel = SFWindowLevelBase + 70.0;
     window.backgroundColor = [UIColor clearColor];
     window.rootViewController = [[UIViewController alloc] init];
     window.rootViewController.view.backgroundColor = [UIColor clearColor];

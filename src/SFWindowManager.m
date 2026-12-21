@@ -513,7 +513,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     UIWindow *window = scene ? [[UIWindow alloc] initWithWindowScene:scene]
                              : [[UIWindow alloc] initWithFrame:SFScreenBounds()];
     window.frame = SFScreenBounds();
-    window.windowLevel = SFWindowLevelExternalLayer - 100.0;
+    window.windowLevel = SFWindowLevelPicker - 10.0;
     window.backgroundColor = [UIColor clearColor];
     window.rootViewController = settings;
     window.hidden = NO;
@@ -544,7 +544,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     UIWindow *window = scene ? [[UIWindow alloc] initWithWindowScene:scene]
                              : [[UIWindow alloc] initWithFrame:SFScreenBounds()];
     window.frame = SFScreenBounds();
-    window.windowLevel = SFWindowLevelExternalLayer - 90.0;
+    window.windowLevel = SFWindowLevelPicker - 5.0;
     window.backgroundColor = [UIColor clearColor];
     window.rootViewController = vc;
     window.hidden = NO;
@@ -788,8 +788,8 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 }
 
 - (UIWindowLevel)stackBaseLevel {
-    BOOL high = [SFPreferences boolForKey:@"SFHighWindowLevel" fallback:YES];
-    return high ? SFWindowLevelBase : (UIWindowLevel)1000000.0;
+    BOOL high = [SFPreferences boolForKey:@"SFHighWindowLevel" fallback:NO];
+    return high ? SFWindowLevelAggressive : SFWindowLevelBase;
 }
 
 // 点谁谁到最上层：把它的顺序挪到最后，再统一按顺序发层级。

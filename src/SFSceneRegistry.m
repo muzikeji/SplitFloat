@@ -50,6 +50,7 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
 
 @interface SFSceneRegistry ()
 + (void)acquireProcessAssertionNow:(NSString *)bundleIdentifier retries:(NSInteger)retries;
++ (void)pushSettings:(id)settings toScene:(id)scene;
 @end
 
 @implementation SFSceneRegistry
@@ -226,6 +227,59 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
         }
     } @catch (NSException *e) {
         SFLog(@"设置 scene 前台态失败: %@", e.reason);
+    }
+}
+
++ (void)wakeCameraForBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return;
+    id scene = [self sceneForBundleIdentifier:bundleIdentifier];
+    if (!scene) return;
+
+    @try {
+        id settings = nil;
+        if ([scene respondsToSelector:@selector(settings)]) {
+            settings = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(settings));
+        }
+        if (!settings || ![settings respondsToSelector:@selector(mutableCopy)]) {
+            settings = SFGetIvar(scene, "_mutableSettings");
+            if (settings) {
+                SFSetIvarBool(settings, "_foreground", YES);
+                [self pushSettings:settings toScene:scene];
+            }
+            return;
+        }
+
+        id mutable = ((id (*)(id, SEL))objc_msgSend)(settings, @selector(mutableCopy));
+        if ([mutable respondsToSelector:@selector(setForeground:)]) {
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(mutable, @selector(setForeground:), YES);
+        }
+        if ([mutable respondsToSelector:@selector(setDeactivationReasons:)]) {
+            ((void (*)(id, SEL, unsigned long long))objc_msgSend)(
+                mutable, @selector(setDeactivationReasons:), (unsigned long long)0);
+        }
+        [self pushSettings:mutable toScene:scene];
+        SFLog(@"%@ 相机前台态已重推", bundleIdentifier);
+    } @catch (NSException *e) {
+        SFLog(@"%@ 相机前台态重推异常: %@", bundleIdentifier, e.reason);
+    }
+}
+
+// iOS 16 上 updateSettings 有两个变体，带 completion 的那个更稳，优先用
++ (void)pushSettings:(id)settings toScene:(id)scene {
+    if (!settings || !scene) return;
+    @try {
+        SEL withCompletion = NSSelectorFromString(@"updateSettings:withTransitionContext:completion:");
+        if ([scene respondsToSelector:withCompletion]) {
+            ((void (*)(id, SEL, id, id, id))objc_msgSend)(scene, withCompletion,
+                                                          settings, nil, nil);
+            return;
+        }
+        SEL plain = NSSelectorFromString(@"updateSettings:withTransitionContext:");
+        if ([scene respondsToSelector:plain]) {
+            ((void (*)(id, SEL, id, id))objc_msgSend)(scene, plain, settings, nil);
+        }
+    } @catch (NSException *e) {
+        SFLog(@"推送场景设置异常: %@", e.reason);
     }
 }
 

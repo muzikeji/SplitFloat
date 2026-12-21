@@ -13,7 +13,7 @@
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 @end
 
-static NSString *const kSFVersion = @"3.5.0";
+static NSString *const kSFVersion = @"3.5.1";
 
 // 在设置里直接做自检：设置面板本身能加载（说明 bundle 没问题），
 // 那就让它替我们去查「插件本体到底有没有被 SpringBoard 加载」。
@@ -315,7 +315,7 @@ static void SFRespring(void) {
         [specs addObject:[self sliderRow:@"宽度占屏比" key:@"SFWindowWidthRatio"
                                 fallback:0.62 min:0.3 max:0.95 interval:0.01]];
         [specs addObject:[self switchRow:@"键盘 / 相机独立图层" key:@"SFEnableExternalLayerWindow" fallback:YES]];
-        [specs addObject:[self switchRow:@"小窗压过系统弹窗" key:@"SFHighWindowLevel" fallback:YES]];
+        [specs addObject:[self switchRow:@"小窗压过一切（会挡住授权弹窗）" key:@"SFHighWindowLevel" fallback:NO]];
         [specs addObject:[self switchRow:@"关闭小窗时结束 App" key:@"SFKillAppOnClose" fallback:NO]];
         [specs addObject:[self segmentRow:@"最多同时小窗" key:@"SFMaxWindows"
                                    values:@[@3, @4, @5]
@@ -328,8 +328,11 @@ static void SFRespring(void) {
         [specs addObject:[self infoRow:@"ⓘ 关于小窗"
                                   text:@"小窗比例和屏幕完全一致，App 画面铺满、没有黑边，所以只调宽度。\n"
                                        @"只影响之后新开的小窗；已有小窗拖右下角即可等比例缩放。\n\n"
-                                       @"键盘 / 相机：App 里的输入框和扫码需要独立的高层级窗口才正常，默认开。\n\n"
-                                       @"小窗压过系统弹窗：关掉后小窗会退到系统提醒下面，个别机型更稳。\n\n"
+                                       @"键盘 / 相机独立图层：键盘必须放到独立窗口才不会在卡片里被裁掉，默认开。"
+                                       @"相机预览走卡片本身，跟着小窗一起缩放。\n\n"
+                                       @"「小窗压过一切」默认关。关着的时候，相机 / 麦克风 / 相册的「允许访问」"
+                                       @"弹窗才能压在小窗上面被点掉；开着会把小窗顶到系统弹窗之上，"
+                                       @"代价是这类授权弹窗被小窗遮住，点了相机像没反应。\n\n"
                                        @"超过数量上限时会自动收起最早打开的那个。"]];
 
         // ---- 分组 4：缩小图标 ----

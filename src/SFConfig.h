@@ -27,13 +27,16 @@ void SFDiagAddLine(NSString *line);
 } while (0)
 
 // MARK: - 窗口层级
-// 必须高于普通 App 窗口（0）与状态栏（1000）。这里取一个远高于系统 alert 的值，
-// 保证小窗永远浮在最上层；如果需要被系统弹窗压住，把它改小即可。
-static const UIWindowLevel SFWindowLevelBase   = 9000000.0;
-static const UIWindowLevel SFWindowLevelPicker = 9100000.0;
-static const UIWindowLevel SFWindowLevelHandle = 9050000.0;
-// 键盘 / 相机预览这类外部图层，必须压在悬浮窗之上
-static const UIWindowLevel SFWindowLevelExternalLayer = 9200000.0;
+// 关键取舍：必须高于普通 App 窗口（0）和状态栏（1000），但必须低于系统 alert（2000）。
+// 以前取 9000000 虽然「永远最上」，副作用是系统授权弹窗（相机/麦克风/相册的「允许访问」）
+// 被死死压在小窗底下，用户根本看不到 → 相机点了没反应。
+// 现在默认落在 1500 这一档：压住所有 App，又把系统弹窗让出来。
+static const UIWindowLevel SFWindowLevelBase   = 1500.0;
+static const UIWindowLevel SFWindowLevelHandle = 1550.0;
+static const UIWindowLevel SFWindowLevelExternalLayer = 1600.0;   // 键盘这类外部图层
+static const UIWindowLevel SFWindowLevelPicker = 1700.0;
+// 「压过系统弹窗」开关打开时用的旧层级（会挡住授权弹窗，默认关）
+static const UIWindowLevel SFWindowLevelAggressive = 9000000.0;
 
 // MARK: - 小窗默认几何
 static const CGFloat SFWindowWidthRatio  = 0.62;   // 相对屏幕宽度（高度按屏幕比例自动推导）

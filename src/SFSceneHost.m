@@ -1,4 +1,5 @@
 #import "SFSceneHost.h"
+#import <objc/runtime.h>
 #import "SFSceneRegistry.h"
 #import "SFExternalLayerWindow.h"
 #import "SFPrivateAPI.h"
@@ -7,12 +8,36 @@
 #import "SFConfig.h"
 #import "SFDiagnostics.h"
 
-// 图层宿主视图分两类：普通图层挂进容器；键盘/相机这类外部图层要单独放大窗口，
-// 否则会被小窗裁剪掉
-static BOOL SFIsExternalLayerHostView(UIView *view) {
-    if (!view) return NO;
-    NSString *className = NSStringFromClass([view class]);
-    return [className containsString:@"External"];
+// 图层宿主视图分两类：普通图层（含相机预览）挂进卡片；只有键盘必须单独放大窗口。
+// 相机预览以前也被按「External」扔进全屏外部窗口，结果宿主换了、尺寸被拉成整屏，
+// AVCaptureVideoPreviewLayer 直接不出图 —— 用户看到的就是「相机叫不醒」。
+static BOOL SFClassNameMatches(UIView *view, NSArray<NSString *> *keywords) {
+    for (Class cls = [view class]; cls; cls = class_getSuperclass(cls)) {
+        NSString *name = NSStringFromClass(cls);
+        for (NSString *keyword in keywords) {
+            if ([name rangeOfString:keyword].location != NSNotFound) return YES;
+        }
+    }
+    return NO;
+}
+
+static BOOL SFIsKeyboardLayerHostView(UIView *view) {
+    return SFClassNameMatches(view, @[@"Keyboard"]);
+}
+
+// 相机预览不一定体现在宿主视图类名上，往下扫几层子视图/图层兜底
+static BOOL SFViewTreeContainsCamera(UIView *view, NSInteger depth) {
+    if (!view || depth < 0) return NO;
+    if (SFClassNameMatches(view, @[@"Camera", @"Capture", @"Preview"])) return YES;
+    if ([view.layer isKindOfClass:NSClassFromString(@"AVCaptureVideoPreviewLayer")]) return YES;
+    for (CALayer *sublayer in view.layer.sublayers) {
+        NSString *name = NSStringFromClass([sublayer class]);
+        if ([name containsString:@"Capture"] || [name containsString:@"Preview"]) return YES;
+    }
+    for (UIView *sub in view.subviews) {
+        if (SFViewTreeContainsCamera(sub, depth - 1)) return YES;
+    }
+    return NO;
 }
 
 @interface SFSceneHost ()
@@ -369,6 +394,8 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
     }
 
     NSUInteger added = 0;
+    BOOL sawCamera = NO;
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
     @try {
         NSArray *layers = [SFSceneRegistry layersForScene:self.scene];
         if (layers.count == 0) {
@@ -388,9 +415,12 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
             }
             if (!hostView) continue;
             added++;
+            [names addObject:NSStringFromClass([hostView class])];
 
-            if (externalEnabled && SFIsExternalLayerHostView(hostView)) {
-                // 键盘、相机预览、系统 Alert：走全屏穿透窗口，位置和尺寸由图层自己决定
+            if (SFViewTreeContainsCamera(hostView, 3)) sawCamera = YES;
+
+            if (externalEnabled && SFIsKeyboardLayerHostView(hostView)) {
+                // 键盘是真正的外部图层窗口，塞进卡片会被裁掉，只能放全屏穿透窗口
                 [[SFExternalLayerWindow sharedInstance] addHostView:hostView
                                                               owner:self.bundleIdentifier];
             } else {
@@ -405,7 +435,23 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
     }
 
     self.lastLayerCount = added;
-    SFLog(@"%@ 宿主图层 %lu 个", self.bundleIdentifier, (unsigned long)added);
+    SFLog(@"%@ 宿主图层 %lu 个：%@", self.bundleIdentifier, (unsigned long)added,
+          [names componentsJoinedByString:@", "]);
+
+    // 一旦发现相机预览，就把场景的「前台激活」再顶一次：
+    // 相机比画面渲染挑剔得多，deactivationReasons 没清干净时 AVCaptureSession 直接失败，
+    // 界面照常显示，只是永远不出图。
+    if (sawCamera) {
+        SFLog(@"%@ 检测到相机预览图层，唤起相机所需的前台激活", self.bundleIdentifier);
+        for (NSNumber *delay in @[@0.0, @0.25, @0.8, @2.0]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                         (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                if (!self.started) return;
+                [SFSceneRegistry wakeCameraForBundleIdentifier:self.bundleIdentifier];
+            });
+        }
+    }
     if (self.onLayersUpdated) self.onLayersUpdated(added);
 }
 

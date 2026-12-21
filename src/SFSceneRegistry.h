@@ -19,6 +19,9 @@
 + (NSString *)layerStorageDescriptionForScene:(id)scene;
 
 + (void)setScene:(id)scene foreground:(BOOL)foreground;
+// 相机专用：除了前台标记，还要把 deactivationReasons 清零并重推一次设置，
+// 否则 AVCaptureSession 会判定「App 不在前台」直接失败（界面正常、画面全黑）
++ (void)wakeCameraForBundleIdentifier:(NSString *)bundleIdentifier;
 
 + (void)startKeepAliveForBundleIdentifier:(NSString *)bundleIdentifier;
 + (void)stopKeepAliveForBundleIdentifier:(NSString *)bundleIdentifier;
