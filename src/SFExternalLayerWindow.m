@@ -2,6 +2,27 @@
 #import "SFUtil.h"
 #import "SFConfig.h"
 
+// 只要命中的是容器自己就返回 nil —— 透明区域必须把触摸漏给下层
+// （否则全屏的透明宿主视图会把小窗底部的缩放热区一起吃掉）
+@interface SFPassthroughView : UIView
+@end
+
+@implementation SFPassthroughView
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *view = [super hitTest:point withEvent:event];
+    return (view == self) ? nil : view;
+}
+
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    for (UIView *sub in self.subviews) {
+        if ([sub pointInside:[sub convertPoint:point fromView:self] withEvent:event]) return YES;
+    }
+    return NO;
+}
+
+@end
+
 @interface SFExternalLayerWindow ()
 @property (nonatomic, strong) NSMutableDictionary<NSString *, UIView *> *hostViews;
 @end
@@ -23,6 +44,7 @@
         window.backgroundColor = [UIColor clearColor];
         window.hidden = YES;
         window.rootViewController = [[UIViewController alloc] init];
+        window.rootViewController.view = [[SFPassthroughView alloc] initWithFrame:SFScreenBounds()];
         window.rootViewController.view.backgroundColor = [UIColor clearColor];
         window.hostViews = [NSMutableDictionary dictionary];
     });

@@ -3,6 +3,7 @@
 #import "SFAppListProvider.h"
 #import "SFUtil.h"
 #import "SFConfig.h"
+#import "SFSceneRegistry.h"
 
 static NSString *const SFAppCellIdentifier = @"SFAppCell";
 
@@ -268,6 +269,13 @@ static NSString *const SFAppCellIdentifier = @"SFAppCell";
         });
     }
     return cell;
+}
+
+// 手指按到某一行就先预热那个 App，抬起手才算点中 —— 又是一段白赚的启动时间
+- (void)tableView:(UITableView *)tableView didHighlightRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.row < (NSInteger)self.filteredApps.count) {
+        [SFSceneRegistry prewarmBundleIdentifier:self.filteredApps[indexPath.row].bundleIdentifier];
+    }
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {

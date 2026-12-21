@@ -26,11 +26,18 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 @property (nonatomic) BOOL launchedToForeground;
 @property (nonatomic, strong) id presenter;
 @property (nonatomic, strong) UIView *presenterView;
+// 已经走系统 presenter 通道（原生呈现）时，不再去拆挂图层，避免画面闪
+@property (nonatomic) BOOL usingPresenter;
 
 - (void)lookupAttempt:(NSUInteger)attempt completion:(SFSceneStartCompletion)completion;
 - (void)attachScene:(id)scene completion:(SFSceneStartCompletion)completion;
 - (void)rebuildLayers;
 - (NSUInteger)currentLayerCount;
+- (UIView *)presenterViewForScene:(id)scene;
+- (void)mountPresenterView:(UIView *)view;
+- (void)teardownPresenter;
+- (void)verifyPresenterViewEventually;
+- (void)verifyPresenterViewAttempt:(NSInteger)attempt;
 @end
 
 @implementation SFSceneHost
@@ -88,9 +95,9 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
         return;
     }
 
-    // 已经在跑的几乎立刻就能拿到；刚拉起的用 0.1s 快速轮询（原来是 0.2s，明显偏慢）
-    NSUInteger limit = self.launchedToForeground ? 30 : (self.launchedByUs ? 40 : 10);
-    double interval = self.launchedByUs ? 0.1 : 0.08;
+    // 已经在跑的几乎立刻就能拿到；刚拉起的用 0.05s 快速轮询（前 12 次），之后 0.12s
+    NSUInteger limit = self.launchedToForeground ? 30 : (self.launchedByUs ? 60 : 12);
+    double interval = (attempt < 12) ? 0.05 : (self.launchedByUs ? 0.12 : 0.1);
 
     // 挂起态拉起的 App 需要断言把它真正唤醒，pid 一出现就抢一次
     if (self.launchedByUs && !self.launchedToForeground) {
@@ -157,13 +164,26 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
     self.container = container;
     self.contentView = containerView;
 
-    [self rebuildLayers];
-
     // 场景推进到前台态，App 才会继续渲染
     [SFSceneRegistry setScene:scene foreground:YES];
 
-    // 图层是陆续建出来的，补几次同步就够，不做长期轮询（轮询会把 SpringBoard 拖慢）
-    NSArray<NSNumber *> *delays = @[@0.25, @0.6, @1.2, @2.4];
+    // ① 先走系统原生呈现通道：iOS 16 上 App 真正出画面用的就是这条，
+    //    直接接管它比「等宿主图层建出来」快得多，也不用等 0.4s 兜底。
+    UIView *immediatePresenter = [self presenterViewForScene:scene];
+    if (immediatePresenter) {
+        [self mountPresenterView:immediatePresenter];
+        self.lastLayerCount = 1;
+        SFFileLog(@"%@ 直接走系统 presenter（已挂载）", self.bundleIdentifier);
+        if (self.onLayersUpdated) self.onLayersUpdated(1);
+        [self verifyPresenterViewEventually];
+
+        if (completion) completion(YES, nil);
+        return;
+    }
+
+    // ② presenter 不可用时退回图层宿主：补几次同步就够，不做长期轮询
+    [self rebuildLayers];
+    NSArray<NSNumber *> *delays = @[@0.15, 0.45, 1.0, 2.0];
     for (NSNumber *delay in delays) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
@@ -173,26 +193,18 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 
     SFLog(@"%@ 场景已挂载，图层 %lu 个", self.bundleIdentifier, (unsigned long)self.lastLayerCount);
 
-    // 图层 0 时换一条系统通道：用 scene 自己的呈现管理器把场景挂进一个 presenter 视图。
-    // iOS 16 上普通 App 的 scene 不会给 _UISceneLayerHostContainerView 产出 layer，
-    // 但 presenter 是系统自己用来把「非全屏场景」画进别的进程的官方机制。
-    if (self.lastLayerCount == 0) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            if (!self.started || !self.container || self.lastLayerCount > 0) return;
-            UIView *view = [self presenterViewForScene:self.scene];
-            if (view) {
-                for (UIView *sub in [((UIView *)self.container).subviews copy]) [sub removeFromSuperview];
-                view.frame = ((UIView *)self.container).bounds;
-                view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-                [((UIView *)self.container) addSubview:view];
-                self.presenterView = view;
-                self.lastLayerCount = 1;
-                SFFileLog(@"%@ presenter 通道已挂载", self.bundleIdentifier);
-                if (self.onLayersUpdated) self.onLayersUpdated(1);
-            }
-        });
-    }
+    // 图层一直是 0 时再试一次 presenter（场景可能还没激活完）
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!self.started || !self.container || self.usingPresenter) return;
+        UIView *view = [self presenterViewForScene:self.scene];
+        if (view) {
+            [self mountPresenterView:view];
+            self.lastLayerCount = 1;
+            SFFileLog(@"%@ presenter 通道已挂载（二次尝试）", self.bundleIdentifier);
+            if (self.onLayersUpdated) self.onLayersUpdated(1);
+        }
+    });
 
     if (self.launchedToForeground) {
         // 前台拉起时切到了 App，挂好后回桌面，小窗留在最上层
@@ -212,6 +224,7 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 // 整批重建。图层数量没变就不动，避免频繁摘挂导致画面闪。
 - (void)rebuildLayersIfNeeded {
     if (!self.started || !self.container || !self.scene) return;
+    if (self.usingPresenter) return;
     NSUInteger count = [self currentLayerCount];
     // 已经是 0 就一直重试（App 刚启动时图层还没建出来）；有图层了只在数量变化时重建
     if (count == self.lastLayerCount && count > 0) return;
@@ -272,6 +285,63 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
     return nil;
 }
 
+- (void)mountPresenterView:(UIView *)view {
+    if (!self.container || !view) return;
+    self.usingPresenter = YES;
+    UIView *containerView = (UIView *)self.container;
+    for (UIView *sub in [containerView.subviews copy]) [sub removeFromSuperview];
+    view.frame = containerView.bounds;
+    view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [containerView addSubview:view];
+    self.presenterView = view;
+}
+
+- (void)teardownPresenter {
+    @try {
+        if (self.presenter && [self.presenter respondsToSelector:@selector(deactivate)]) {
+            ((void (*)(id, SEL))objc_msgSend)(self.presenter, @selector(deactivate));
+        }
+    } @catch (NSException *e) {
+    }
+    self.presenter = nil;
+    [self.presenterView removeFromSuperview];
+    self.presenterView = nil;
+    self.usingPresenter = NO;
+}
+
+// presenter 建出来但一直没内容（场景还没激活完就会这样）：隔 0.6s 重挂一次，
+// 两次都空才退回图层通道。这样既拿到了「立刻开始挂载」的速度，又不会停在黑屏。
+- (void)verifyPresenterViewEventually {
+    [self verifyPresenterViewAttempt:0];
+}
+
+- (void)verifyPresenterViewAttempt:(NSInteger)attempt {
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || !self.started) return;
+        if (self.usingPresenter && self.presenterView.subviews.count > 0) return;
+
+        if (attempt >= 2) {
+            SFFileLog(@"%@ presenter 三次都是空的，退回图层通道", self.bundleIdentifier);
+            [self teardownPresenter];
+            [self rebuildLayers];
+            return;
+        }
+
+        [self teardownPresenter];
+        UIView *view = [self presenterViewForScene:self.scene];
+        if (view) {
+            [self mountPresenterView:view];
+            self.lastLayerCount = 1;
+            SFFileLog(@"%@ presenter 重挂（第 %ld 次）", self.bundleIdentifier, (long)(attempt + 2));
+            if (self.onLayersUpdated) self.onLayersUpdated(1);
+        }
+        [self verifyPresenterViewAttempt:attempt + 1];
+    });
+}
+
 - (void)handleLayersChanged:(NSNotification *)note {
     if (!self.started) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
@@ -286,6 +356,7 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 
 - (void)rebuildLayers {
     if (!self.container || !self.scene) return;
+    if (self.usingPresenter) return;
 
     UIView *containerView = (UIView *)self.container;
     [[SFExternalLayerWindow sharedInstance] removeAllForOwner:self.bundleIdentifier];
@@ -367,6 +438,7 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
     }
     self.presenter = nil;
     self.presenterView = nil;
+    self.usingPresenter = NO;
 
     self.container = nil;
     self.contentView = nil;

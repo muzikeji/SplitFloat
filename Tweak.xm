@@ -106,6 +106,10 @@ static NSString *SFBundleIdentifierForIconView(SBIconView *iconView) {
     NSString *bundleIdentifier = SFBundleIdentifierForIconView(self);
     if (bundleIdentifier.length == 0) return configuration;
 
+    // 菜单一弹出来就预热：等用户看清菜单、点「悬浮启动」的时候 App 已经在后台起来了，
+    // 小窗几乎是立刻出画面（这是打开速度最关键的一步）。
+    [SFSceneRegistry prewarmBundleIdentifier:bundleIdentifier];
+
     id previewProvider = nil;
     id actionProvider = nil;
     @try {

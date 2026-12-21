@@ -257,11 +257,10 @@ static void SFRespring(void) {
                                    titles:@[@"两指", @"三指", @"四指"]
                                  fallback:@3]];
 
-        [specs addObject:[self group:@"小窗尺寸" footer:@"只影响之后新打开的小窗，已有小窗拖右下角即可改大小。"]];
+        [specs addObject:[self group:@"小窗尺寸"
+                              footer:@"小窗比例和屏幕完全一致，App 画面正好铺满、没有黑边，所以只需要调宽度。\n只影响之后新打开的小窗；已有小窗拖右下角即可等比例缩放。\n关闭小窗：在卡片最底部往上划（或双指长按）。"]];
         [specs addObject:[self sliderRow:@"宽度占屏比" key:@"SFWindowWidthRatio"
                                 fallback:0.62 min:0.3 max:0.95 interval:0.01]];
-        [specs addObject:[self sliderRow:@"高度占屏比" key:@"SFWindowHeightRatio"
-                                fallback:0.46 min:0.25 max:0.95 interval:0.01]];
 
         [specs addObject:[self group:@"窗口行为"
                               footer:@"键盘 / 相机走独立高层级窗口，小窗里才能正常打字和扫码。"]];

@@ -329,7 +329,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         if (!self) return;
         [self hidePicker];
         // 等选择器淡出后再开窗，避免和动画抢主线程
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)),
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.02 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             [self openAppInfo:info];
         });
@@ -520,8 +520,13 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         NSString *identifier = opening.appInfo.bundleIdentifier;
-        [self closeFloatingWindowForBundleIdentifier:identifier];
+        // 放大提速：先让 App 直接切到原生全屏（它本来就在跑，是「恢复」不是冷启动），
+        // 系统开始切场之后再收小窗。顺序反过来会把画面拆两遍，明显更慢。
         [SFSceneRegistry openNatively:identifier];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [self closeFloatingWindowForBundleIdentifier:identifier];
+        });
     };
 
     window.onMinimize = ^(SFFloatingWindow *minimizing) {
@@ -554,6 +559,12 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         [self restoreWindowForBundleIdentifier:tapped.appInfo.bundleIdentifier];
+    };
+    icon.onLongPress = ^(SFMinimizedIconWindow *pressed) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        SFFileLog(@"长按缩小图标：关掉 %@", pressed.appInfo.bundleIdentifier);
+        [self closeFloatingWindowForBundleIdentifier:pressed.appInfo.bundleIdentifier];
     };
     self.minimizedIcons[bundleIdentifier] = icon;
     [icon present];

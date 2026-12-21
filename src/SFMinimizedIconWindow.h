@@ -10,6 +10,8 @@
 
 @property (nonatomic, strong, readonly) SFAppInfo *appInfo;
 @property (nonatomic, copy) void (^onTap)(SFMinimizedIconWindow *icon);
+// 长按图标：直接关掉这个小窗（比进小窗再划走更快）
+@property (nonatomic, copy) void (^onLongPress)(SFMinimizedIconWindow *icon);
 @property (nonatomic) NSUInteger slot;      // 第几个（决定纵向位置）
 @property (nonatomic) BOOL alignRight;      // 右上角 / 左上角
 

@@ -283,6 +283,39 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
     }
 }
 
+// 预热：进程先起来（挂起态），等用户真的点「悬浮启动」时场景已经在，挂载几乎立等可取
++ (BOOL)prewarmBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return NO;
+
+    static NSMutableDictionary<NSString *, NSNumber *> *recent;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        recent = [NSMutableDictionary dictionary];
+    });
+
+    if ([self isRunning:bundleIdentifier]) {
+        // 已经在跑，不用重复拉
+        return NO;
+    }
+
+    NSTimeInterval now = CACurrentMediaTime();
+    NSNumber *last = recent[bundleIdentifier];
+    if (last && (now - last.doubleValue) < 6.0) return NO;
+    recent[bundleIdentifier] = @(now);
+
+    BOOL ok = [self launchInBackground:bundleIdentifier];
+    [self acquireProcessAssertionForBundleIdentifier:bundleIdentifier];
+    SFLog(@"预热 %@ -> %d（菜单弹出就先在后台拉起）", bundleIdentifier, ok);
+
+    // 只是预热，用户没点的话 30 秒后把断言放掉，别白占资源
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if ([SFManagedIDs() containsObject:bundleIdentifier]) return;
+        [self releaseProcessAssertionForBundleIdentifier:bundleIdentifier];
+    });
+    return ok;
+}
+
 #pragma mark - 保活管理
 
 + (void)beginManagingBundleIdentifier:(NSString *)bundleIdentifier {

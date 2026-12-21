@@ -36,8 +36,8 @@ static const UIWindowLevel SFWindowLevelHandle = 9050000.0;
 static const UIWindowLevel SFWindowLevelExternalLayer = 9200000.0;
 
 // MARK: - 小窗默认几何
-static const CGFloat SFWindowWidthRatio  = 0.62;   // 相对屏幕宽度
-static const CGFloat SFWindowHeightRatio = 0.46;   // 相对屏幕高度
+static const CGFloat SFWindowWidthRatio  = 0.62;   // 相对屏幕宽度（高度按屏幕比例自动推导）
+static const CGFloat SFWindowHeightRatio = 0.46;   // 已停用：小窗现在锁屏幕比例，仅保留旧 key 兼容
 static const CGFloat SFWindowMinWidth    = 160.0;
 static const CGFloat SFWindowMinHeight   = 200.0;
 static const CGFloat SFWindowCornerRadius = 24.0;

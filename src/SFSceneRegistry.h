@@ -24,6 +24,8 @@
 + (void)stopKeepAliveForBundleIdentifier:(NSString *)bundleIdentifier;
 
 + (BOOL)launchInBackground:(NSString *)bundleIdentifier;
+// 预热：用户还在菜单上犹豫时就把进程拉起来，点下去立刻有场景可挂（打开速度的关键）
++ (BOOL)prewarmBundleIdentifier:(NSString *)bundleIdentifier;
 + (void)launchInForeground:(NSString *)bundleIdentifier;
 + (void)openNatively:(NSString *)bundleIdentifier;
 + (int)pidForBundleIdentifier:(NSString *)bundleIdentifier;

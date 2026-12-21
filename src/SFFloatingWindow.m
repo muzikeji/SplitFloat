@@ -8,8 +8,9 @@
 static const CGFloat SFStripHeight = 30.0;
 static const CGFloat SFMinimizeHitSize = 44.0;
 static const CGFloat SFCornerHitSize = 48.0;
+static const CGFloat SFSwipeUpStripHeight = 26.0;
 
-@interface SFFloatingWindow ()
+@interface SFFloatingWindow () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong, readwrite) SFAppInfo *appInfo;
 @property (nonatomic, strong) SFSceneHost *sceneHost;
 
@@ -20,6 +21,8 @@ static const CGFloat SFCornerHitSize = 48.0;
 @property (nonatomic, strong) UIImageView *miniIcon;
 @property (nonatomic, strong) UILabel *miniLabel;
 @property (nonatomic, strong) UIView *minimizeHit;
+@property (nonatomic, strong) UIView *swipeUpStrip;
+@property (nonatomic, strong) UIView *swipeUpGlyph;
 @property (nonatomic, strong) UIView *cornerHandle;
 @property (nonatomic, strong) UIImageView *cornerGlyph;
 @property (nonatomic, strong) UIView *loadingView;
@@ -145,6 +148,22 @@ static const CGFloat SFCornerHitSize = 48.0;
     _cornerHandle.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
     [_cardView addSubview:_cornerHandle];
 
+    // 底部上划关闭：只在最底 26pt 里响应上划，普通点击仍然照常传给 App
+    _swipeUpStrip = [[UIView alloc] initWithFrame:CGRectMake(0, self.bounds.size.height - SFSwipeUpStripHeight,
+                                                            self.bounds.size.width, SFSwipeUpStripHeight)];
+    _swipeUpStrip.backgroundColor = [UIColor clearColor];
+    _swipeUpStrip.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+    [_cardView addSubview:_swipeUpStrip];
+
+    _swipeUpGlyph = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 38, 4)];
+    _swipeUpGlyph.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.42];
+    _swipeUpGlyph.layer.cornerRadius = 2.0;
+    _swipeUpGlyph.userInteractionEnabled = NO;
+    [_swipeUpStrip addSubview:_swipeUpGlyph];
+
+    // 右下角改大小的热区要压在上划条之上，两个手势才不会打架
+    [_cardView bringSubviewToFront:_cornerHandle];
+
     _cornerGlyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrow.down.right"]];
     _cornerGlyph.tintColor = [UIColor colorWithWhite:1.0 alpha:0.45];
     _cornerGlyph.contentMode = UIViewContentModeBottomRight;
@@ -166,6 +185,8 @@ static const CGFloat SFCornerHitSize = 48.0;
     _loadingView.frame = _sceneContainer.bounds;
     _cornerHandle.frame = CGRectMake(width - SFCornerHitSize, height - SFCornerHitSize,
                                      SFCornerHitSize, SFCornerHitSize);
+    _swipeUpStrip.frame = CGRectMake(0, height - SFSwipeUpStripHeight, width, SFSwipeUpStripHeight);
+    _swipeUpGlyph.center = CGPointMake(width / 2.0, SFSwipeUpStripHeight - 7.0);
     _hintLabel.frame = CGRectMake(18, CGRectGetMidY(_loadingView.bounds) - 42,
                                   _loadingView.bounds.size.width - 36, 110);
     _spinner.center = CGPointMake(_loadingView.bounds.size.width / 2.0,
@@ -184,27 +205,36 @@ static const CGFloat SFCornerHitSize = 48.0;
 
 #pragma mark - 几何
 
+// 小窗始终锁死「屏幕原始比例」，这样塞进去的 App 画面能正好填满，不会留黑边
+- (CGFloat)heightPerWidth {
+    CGSize screen = SFScreenBounds().size;
+    if (screen.width <= 1.0 || screen.height <= 1.0) return 2.164;
+    return screen.height / screen.width;
+}
+
 - (void)resetFrame {
     CGSize screen = SFScreenBounds().size;
-    CGFloat widthRatio  = [SFPreferences floatForKey:@"SFWindowWidthRatio" fallback:SFWindowWidthRatio];
-    CGFloat heightRatio = [SFPreferences floatForKey:@"SFWindowHeightRatio" fallback:SFWindowHeightRatio];
-    CGFloat width  = floor(screen.width  * widthRatio);
-    CGFloat height = floor(screen.height * heightRatio);
+    CGFloat widthRatio = [SFPreferences floatForKey:@"SFWindowWidthRatio" fallback:SFWindowWidthRatio];
+    CGFloat width  = floor(screen.width * widthRatio);
+    width = MIN(width, screen.width - 24.0);
+
+    CGFloat maxHeight = screen.height - SFTopInset() - 40.0;
+    CGFloat height = floor(width * [self heightPerWidth]);
+    if (height > maxHeight) {
+        height = maxHeight;
+        width = floor(height / [self heightPerWidth]);
+    }
+
     CGFloat originX = screen.width - width - 12.0;
     CGFloat originY = SFTopInset() + 14.0 + self.levelOffset * SFCascadeOffset;
 
-    if (originY + height > screen.height - 40.0) {
-        originY = MAX(SFTopInset() + 10.0, screen.height - height - 60.0);
+    if (originY + height > screen.height - 24.0) {
+        originY = MAX(SFTopInset() + 6.0, screen.height - height - 30.0);
     }
     self.frame = CGRectMake(originX, originY, width, height);
 }
 
-- (void)setFrame:(CGRect)frame {
-    [super setFrame:frame];
-    [self layoutChrome];
-}
-
-// App 画面按整屏尺寸渲染，这里等比缩放塞进卡片，避免它按小窗尺寸重新排版（也就没有黑边）
+// App 画面按整屏尺寸渲染。卡片比例和屏幕一致时，等比缩放刚好铺满，没有任何黑边。
 - (void)updateContentLayout {
     UIView *content = self.sceneHost.contentView;
     if (!content) return;
@@ -213,11 +243,16 @@ static const CGFloat SFCornerHitSize = 48.0;
     CGSize box = _sceneContainer.bounds.size;
     if (screen.width <= 1 || screen.height <= 1 || box.width <= 1 || box.height <= 1) return;
 
-    CGFloat scale = MIN(box.width / screen.width, box.height / screen.height);
+    CGFloat scale = box.width / screen.width;
     content.transform = CGAffineTransformIdentity;
     content.bounds = CGRectMake(0, 0, screen.width, screen.height);
     content.center = CGPointMake(box.width / 2.0, box.height / 2.0);
     content.transform = CGAffineTransformMakeScale(scale, scale);
+}
+
+- (void)setFrame:(CGRect)frame {
+    [super setFrame:frame];
+    [self layoutChrome];
 }
 
 #pragma mark - 手势
@@ -240,6 +275,14 @@ static const CGFloat SFCornerHitSize = 48.0;
                                                                                action:@selector(handleResizePan:)];
     [_cornerHandle addGestureRecognizer:resizePan];
 
+    // 底部上划关闭（手指从卡片最底下往上划，卡片跟着走，松手过半就关）
+    UIPanGestureRecognizer *swipeUpPan = [[UIPanGestureRecognizer alloc] initWithTarget:self
+                                                                                 action:@selector(handleSwipeUpPan:)];
+    swipeUpPan.cancelsTouchesInView = NO;
+    swipeUpPan.delaysTouchesBegan = NO;
+    // 和右上角缩小的拖动互不抢：它们是不同视图
+    [_swipeUpStrip addGestureRecognizer:swipeUpPan];
+
     UILongPressGestureRecognizer *twoFingerClose =
         [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleTwoFingerClose:)];
     twoFingerClose.numberOfTouchesRequired = 2;
@@ -249,6 +292,14 @@ static const CGFloat SFCornerHitSize = 48.0;
     UITapGestureRecognizer *retryTap = [[UITapGestureRecognizer alloc] initWithTarget:self
                                                                               action:@selector(handleRetryTap:)];
     [_hintLabel addGestureRecognizer:retryTap];
+
+    // 被压在下面的小窗，点它任意位置就提到最上层（不影响把点击继续传给 App）
+    UITapGestureRecognizer *raiseTap = [[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                              action:@selector(handleRaiseTap:)];
+    raiseTap.cancelsTouchesInView = NO;
+    raiseTap.delaysTouchesBegan = NO;
+    raiseTap.delegate = self;
+    [_cardView addGestureRecognizer:raiseTap];
 }
 
 - (CGPoint)locationInReferenceSpace:(UIGestureRecognizer *)gesture {
@@ -318,10 +369,26 @@ static const CGFloat SFCornerHitSize = 48.0;
         case UIGestureRecognizerStateChanged: {
             CGSize screen = SFScreenBounds().size;
             CGRect frame = self.panStartFrame;
-            CGFloat width  = frame.size.width  + (point.x - self.panStartPoint.x);
-            CGFloat height = frame.size.height + (point.y - self.panStartPoint.y);
-            width  = MAX(SFWindowMinWidth,  MIN(width,  screen.width  - frame.origin.x - 8.0));
-            height = MAX(SFWindowMinHeight, MIN(height, screen.height - frame.origin.y - 8.0));
+            CGFloat dx = point.x - self.panStartPoint.x;
+            CGFloat dy = point.y - self.panStartPoint.y;
+            CGFloat perWidth = [self heightPerWidth];          // 高 / 宽
+            CGFloat perWidthInverse = 1.0 / MAX(perWidth, 0.001); // 宽 / 高
+
+            // 比例锁死：横向拖动按 x 算，纵向拖动按 y 折算成宽度，斜着拖取更大的那个
+            CGFloat delta = (fabs(dx) >= fabs(dy)) ? dx : dy * perWidthInverse;
+            CGFloat width  = MAX(SFWindowMinWidth, frame.size.width + delta);
+            CGFloat height = width * perWidth;
+
+            if (frame.origin.x + width > screen.width - 8.0) {
+                width  = screen.width - frame.origin.x - 8.0;
+                height = width * perWidth;
+            }
+            if (frame.origin.y + height > screen.height - 8.0) {
+                height = screen.height - frame.origin.y - 8.0;
+                width  = height * perWidthInverse;
+            }
+            width  = MAX(SFWindowMinWidth, width);
+            height = width * perWidth;
             frame.size = CGSizeMake(width, height);
             self.frame = frame;
             break;
@@ -336,6 +403,65 @@ static const CGFloat SFCornerHitSize = 48.0;
         default:
             break;
     }
+}
+
+#pragma mark - 底部上划关闭
+
+- (void)handleSwipeUpPan:(UIPanGestureRecognizer *)gesture {
+    CGPoint translation = [gesture translationInView:nil];
+
+    switch (gesture.state) {
+        case UIGestureRecognizerStateBegan: {
+            [self bringToFront];
+            [UIView animateWithDuration:0.12 animations:^{ self.swipeUpGlyph.alpha = 1.0; }];
+            break;
+        }
+
+        case UIGestureRecognizerStateChanged: {
+            CGFloat dy = MIN(0.0, translation.y);
+            CGFloat progress = MIN(1.0, -dy / 130.0);
+            self.transform = CGAffineTransformMakeTranslation(0.0, dy * 0.92);
+            self.alpha = 1.0 - progress * 0.35;
+            self.swipeUpGlyph.alpha = 0.42 + progress * 0.58;
+            break;
+        }
+
+        case UIGestureRecognizerStateEnded:
+        case UIGestureRecognizerStateCancelled: {
+            CGFloat dy = translation.y;
+            CGFloat velocity = [gesture velocityInView:nil].y;
+            if (dy < -70.0 || velocity < -650.0) {
+                [self animateSwipeUpClose];
+            } else {
+                [UIView animateWithDuration:0.26 delay:0
+                     usingSpringWithDamping:0.82 initialSpringVelocity:0.25
+                                     options:UIViewAnimationOptionCurveEaseOut
+                                  animations:^{
+                    self.transform = CGAffineTransformIdentity;
+                    self.alpha = 1.0;
+                    self.swipeUpGlyph.alpha = 0.42;
+                } completion:nil];
+            }
+            break;
+        }
+
+        default:
+            break;
+    }
+}
+
+- (void)animateSwipeUpClose {
+    CGSize screen = SFScreenBounds().size;
+    CGFloat travel = MIN(screen.height, 280.0);
+    SFFileLog(@"%@ 底部上划关闭", self.appInfo.bundleIdentifier);
+    [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        self.transform = CGAffineTransformMakeTranslation(0.0, -travel);
+        self.alpha = 0.0;
+    } completion:^(BOOL finished) {
+        self.transform = CGAffineTransformIdentity;
+        if (self.onClose) self.onClose(self);
+        [self dismiss];
+    }];
 }
 
 - (void)handleExpandTap:(UITapGestureRecognizer *)gesture {
@@ -363,6 +489,16 @@ static const CGFloat SFCornerHitSize = 48.0;
     }
 }
 
+- (void)handleRaiseTap:(UITapGestureRecognizer *)gesture {
+    [self bringToFront];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    // 置顶手势不能影响 App 自己的点击（滚动、输入框、按钮都要照常）
+    return YES;
+}
+
 - (void)handleRetryTap:(UITapGestureRecognizer *)gesture {
     if (!self.sceneHost.contentView || self.sceneHost.contentView.subviews.count == 0) [self reload];
 }
@@ -379,7 +515,7 @@ static const CGFloat SFCornerHitSize = 48.0;
     self.hidden = NO;
     self.alpha = 0.0;
     self.transform = CGAffineTransformMakeScale(0.94, 0.94);
-    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+    [UIView animateWithDuration:0.16 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
         self.alpha = 1.0;
         self.transform = CGAffineTransformIdentity;
     } completion:nil];
@@ -451,6 +587,11 @@ static const CGFloat SFCornerHitSize = 48.0;
     [self startScene];
 }
 
+- (void)becomeKeyWindow {
+    [super becomeKeyWindow];
+    [self bringToFront];
+}
+
 - (void)bringToFront {
     self.hidden = NO;
     UIWindow *highest = nil;
@@ -478,6 +619,7 @@ static const CGFloat SFCornerHitSize = 48.0;
     self.minimized = NO;
     self.hidden = NO;
     [self bringToFront];
+    [self layoutChrome];
     self.alpha = 0.0;
     self.transform = CGAffineTransformMakeScale(0.86, 0.86);
     [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
