@@ -183,7 +183,7 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 
     // ② presenter 不可用时退回图层宿主：补几次同步就够，不做长期轮询
     [self rebuildLayers];
-    NSArray<NSNumber *> *delays = @[@0.15, 0.45, 1.0, 2.0];
+    NSArray<NSNumber *> *delays = @[@0.15, @0.45, @1.0, @2.0];
     for (NSNumber *delay in delays) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
