@@ -30,6 +30,14 @@
 @property (nonatomic) NSInteger summonDownCount;
 @property (nonatomic) NSInteger summonPeakCount;
 @property (nonatomic) CGPoint summonLastCentroid;
+
+// 浮窗触摸路由状态
+@property (nonatomic, weak) SFFloatingWindow *swipeTarget;
+@property (nonatomic) CGPoint swipeStartPoint;
+@property (nonatomic) CGPoint swipeLastPoint;
+@property (nonatomic) NSTimeInterval swipeLastTime;
+@property (nonatomic) BOOL swipeTracking;
+@property (nonatomic) BOOL swipeVetoed;
 @end
 
 @interface SFWindowManager ()
@@ -219,6 +227,120 @@
 #pragma mark - 全局多指点击检测
 
 // 挂在 UIApplication sendEvent: 上，即使桌面视图被重建、手势被系统吞掉也能用
+#pragma mark - 浮窗全局触摸路由
+
+// 卡片里的 App 画面由 App 自己的 window 承接触摸，挂在卡片上的手势/ sendEvent 都收不到，
+// 所以「按下即置顶」和「底部上划关闭」统一放到 UIApplication sendEvent: 里做，这里一定能看到。
+- (SFFloatingWindow *)floatingWindowAtScreenPoint:(CGPoint)screenPoint {
+    SFFloatingWindow *best = nil;
+    for (NSString *bundleIdentifier in self.openOrder) {
+        SFFloatingWindow *window = self.windows[bundleIdentifier];
+        if (!window || window.hidden || window.minimized) continue;
+        if (window.alpha < 0.2) continue;
+        CGPoint point = [window convertPoint:screenPoint fromCoordinateSpace:window.screen.coordinateSpace];
+        if (point.x < 0 || point.y < 0) continue;
+        if (point.x > window.bounds.size.width || point.y > window.bounds.size.height) continue;
+        if (!best || window.windowLevel >= best.windowLevel) best = window;
+    }
+    return best;
+}
+
+// 触摸点在屏幕坐标系里的位置：手指还没绑到窗口时 locationInView:nil 就是屏幕坐标，
+// 已经绑到窗口时要再换算一次，否则多个小窗的位置会全算错。
+- (CGPoint)screenPointForTouch:(UITouch *)touch {
+    CGPoint point = [touch locationInView:nil];
+    UIWindow *window = touch.window;
+    if (window && window.screen) {
+        return [window convertPoint:point toCoordinateSpace:window.screen.coordinateSpace];
+    }
+    return point;
+}
+
+- (void)handleFloatingTouchEvent:(UIEvent *)event {
+    if (event.type != UIEventTypeTouches) return;
+    if (self.windows.count == 0) return;
+
+    for (UITouch *touch in [event allTouches]) {
+        CGPoint point = [self screenPointForTouch:touch];
+
+        switch (touch.phase) {
+            case UITouchPhaseBegan: {
+                SFFloatingWindow *hit = [self floatingWindowAtScreenPoint:point];
+                if (!hit) break;
+
+                // 1) 任意位置按下 → 立刻到最上层（这里在事件分发之前，改层级不会打断 App 手势）
+                [self bringWindowToFront:hit];
+
+                // 2) 起点在卡片底部热区、且不在右下角缩放手柄上 → 可能是上划关闭
+                CGPoint local = [hit convertPoint:point fromCoordinateSpace:hit.screen.coordinateSpace];
+                CGFloat height = hit.bounds.size.height;
+                CGFloat width = hit.bounds.size.width;
+                CGFloat zone = MAX(72.0, MIN(height * 0.45, 110.0));
+                BOOL inCorner = (local.x > width - 76.0) && (local.y > height - 76.0);
+                if (local.y >= height - zone && !inCorner) {
+                    self.swipeTarget = hit;
+                    self.swipeStartPoint = point;
+                    self.swipeLastPoint = point;
+                    self.swipeLastTime = [NSDate timeIntervalSinceReferenceDate];
+                    self.swipeTracking = YES;
+                    self.swipeVetoed = NO;
+                }
+                break;
+            }
+
+            case UITouchPhaseMoved: {
+                if (!self.swipeTracking) break;
+                SFFloatingWindow *window = self.swipeTarget;
+                if (!window || window.hidden) { self.swipeTracking = NO; self.swipeTarget = nil; break; }
+
+                CGFloat dy = point.y - self.swipeStartPoint.y;
+                CGFloat dx = point.x - self.swipeStartPoint.x;
+
+                if (!self.swipeVetoed) {
+                    // 先留 12pt 死区：刚按下时的几像素抖动不能当成「方向不对」
+                    if (hypot(dx, dy) < 12.0) break;
+                    // 方向不对（往下、或者明显是横划）立刻放弃，别抢 App 自己的滚动
+                    if (dy > -6.0 || fabs(dy) < fabs(dx) * 1.2) {
+                        self.swipeVetoed = YES;
+                        [window swipeRestoreAnimated];
+                    } else {
+                        [window swipeUpdateWithOffset:dy];
+                        // 3) 往上拖超过卡片高度一半 → 直接关，不用等松手
+                        if (-dy >= window.bounds.size.height * 0.5) {
+                            self.swipeTracking = NO;
+                            self.swipeTarget = nil;
+                            [window swipeCloseFromCurrentOffset];
+                            break;
+                        }
+                    }
+                }
+                self.swipeLastPoint = point;
+                self.swipeLastTime = [NSDate timeIntervalSinceReferenceDate];
+                break;
+            }
+
+            case UITouchPhaseEnded:
+            case UITouchPhaseCancelled: {
+                if (!self.swipeTracking) break;
+                SFFloatingWindow *window = self.swipeTarget;
+                self.swipeTracking = NO;
+                self.swipeTarget = nil;
+                if (!window) break;
+
+                CGFloat dy = point.y - self.swipeStartPoint.y;
+                NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+                CGFloat dt = MAX(0.008, now - self.swipeLastTime);
+                CGFloat velocity = (point.y - self.swipeLastPoint.y) / dt;
+                [window swipeFinishWithOffset:dy velocity:velocity];
+                break;
+            }
+
+            default:
+                break;
+        }
+    }
+}
+
 - (void)handleGlobalEvent:(UIEvent *)event {
     if (event.type != UIEventTypeTouches) return;
     if (![SFPreferences boolForKey:@"SFEnableSummonGesture" fallback:YES]) return;

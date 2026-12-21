@@ -17,6 +17,8 @@
 - (void)presentDiagnostics;
 // 全局触摸事件（由 Tweak 挂在 UIApplication sendEvent: 上）
 - (void)handleGlobalEvent:(UIEvent *)event;
+/// 浮窗专用的全局触摸路由：任意位置按下即时置顶 + 底部上划超过一半关闭
+- (void)handleFloatingTouchEvent:(UIEvent *)event;
 - (void)ensureHandleVisible;
 
 - (void)openAppInfo:(SFAppInfo *)info;

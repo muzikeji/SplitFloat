@@ -293,15 +293,9 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
                                                                                action:@selector(handleResizePan:)];
     [_cornerHandle addGestureRecognizer:resizePan];
 
-    // 底部上划关闭：手势挂在整张卡片上（祖先视图），命中的是 App 画面也照样能识别，
-    // 但 cancelsTouchesInView = NO，所以 App 底部的输入框/按钮点击不受影响。
-    UIPanGestureRecognizer *swipeUpPan = [[UIPanGestureRecognizer alloc] initWithTarget:self
-                                                                                 action:@selector(handleSwipeUpPan:)];
-    swipeUpPan.cancelsTouchesInView = NO;
-    swipeUpPan.delaysTouchesBegan = NO;
-    swipeUpPan.delegate = self;
-    [_cardView addGestureRecognizer:swipeUpPan];
-    self.swipeUpPan = swipeUpPan;
+    // 底部上划关闭不再挂在卡片上：卡片里的 App 画面是 App 自己的 window 在接手指，
+    // 祖先视图的手势永远收不到（这就是「上划没反应」的根因）。
+    // 改为由 SFWindowManager 在 UIApplication sendEvent: 里统一识别，见 swipeUpdateWithOffset:。
 
     UILongPressGestureRecognizer *twoFingerClose =
         [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleTwoFingerClose:)];
@@ -418,7 +412,50 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     }
 }
 
-#pragma mark - 底部上划关闭
+#pragma mark - 底部上划关闭（由 manager 的全局触摸路由驱动）
+
+- (void)swipeUpdateWithOffset:(CGFloat)offset {
+    CGFloat dy = MIN(0.0, offset);
+    CGFloat travel = MAX(120.0, self.bounds.size.height * 0.5);
+    CGFloat progress = MIN(1.0, -dy / travel);
+    self.transform = CGAffineTransformMakeTranslation(0.0, dy);
+    self.alpha = 1.0 - progress * 0.55;
+    self.swipeUpGlyph.alpha = 0.42 + progress * 0.58;
+}
+
+- (void)swipeRestoreAnimated {
+    [UIView animateWithDuration:0.26 delay:0
+         usingSpringWithDamping:0.82 initialSpringVelocity:0.25
+                         options:UIViewAnimationOptionCurveEaseOut
+                      animations:^{
+        self.transform = CGAffineTransformIdentity;
+        self.alpha = 1.0;
+        self.swipeUpGlyph.alpha = 0.42;
+    } completion:nil];
+}
+
+- (void)swipeFinishWithOffset:(CGFloat)offset velocity:(CGFloat)velocity {
+    CGFloat half = self.bounds.size.height * 0.5;
+    // 超过一半，或者甩得够快，就直接关；否则弹回
+    if (-offset >= half * 0.75 || velocity < -900.0) {
+        [self swipeCloseFromCurrentOffset];
+    } else {
+        [self swipeRestoreAnimated];
+    }
+}
+
+- (void)swipeCloseFromCurrentOffset {
+    SFFileLog(@"%@ 底部上划关闭（位移 %.0f）", self.appInfo.bundleIdentifier, -self.transform.ty);
+    CGFloat travel = MIN(SFScreenBounds().size.height, 320.0);
+    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        self.transform = CGAffineTransformMakeTranslation(0.0, -travel);
+        self.alpha = 0.0;
+    } completion:^(BOOL finished) {
+        self.transform = CGAffineTransformIdentity;
+        if (self.onClose) self.onClose(self);
+        [self dismiss];
+    }];
+}
 
 - (void)handleSwipeUpPan:(UIPanGestureRecognizer *)gesture {
     // 用窗口坐标（window == nil 的等价写法），卡片自己正在被 transform，不能拿它当参照

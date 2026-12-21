@@ -27,6 +27,13 @@
 - (void)bringToFront;
 - (void)dismiss;
 
+/// 底部上划：由 SFWindowManager 的全局触摸路由驱动（卡片里的 App 画面会吞掉自己的手指，
+/// 挂在卡片上的手势收不到，所以统一从 UIApplication sendEvent: 走）
+- (void)swipeUpdateWithOffset:(CGFloat)offset;   // 跟手位移（负值=往上）
+- (void)swipeRestoreAnimated;                     // 弹回原位
+- (void)swipeFinishWithOffset:(CGFloat)offset velocity:(CGFloat)velocity;
+- (void)swipeCloseFromCurrentOffset;              // 直接从当前位置飞出去并关闭
+
 - (void)hideForMinimize;
 - (void)showFromMinimize;
 

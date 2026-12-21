@@ -159,6 +159,9 @@ static NSString *SFBundleIdentifierForIconView(SBIconView *iconView) {
 - (void)sendEvent:(UIEvent *)event {
     @try {
         if (event.type == UIEventTypeTouches) {
+            // 先给浮窗用：按下即置顶 + 底部上划关闭（浮窗里的 App 画面会吞掉自己的手指，
+            // 只有这一层能同时看到「所有」触摸）
+            [[SFWindowManager sharedInstance] handleFloatingTouchEvent:event];
             [[SFWindowManager sharedInstance] handleGlobalEvent:event];
         }
     } @catch (NSException *e) {
