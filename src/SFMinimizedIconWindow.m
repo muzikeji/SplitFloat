@@ -6,7 +6,6 @@
 
 static const CGFloat SFIconGap        = 10.0;
 static const CGFloat SFIconMargin     = 12.0;
-static const CGFloat SFCollapsedSize  = 24.0;   // 自动收纳后贴在把手上的小徽标
 static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
 
 // 图标本体：一张圆角 app 图 + 轻投影。主窗口和「跨 App 镜像窗口」各放一份，
