@@ -2,6 +2,29 @@
 #import "SFPrivateAPI.h"
 #import "SFConfig.h"
 
+// 图层容器可能给的是数组、集合、字典或自定义容器；一律归一化成数组
+static NSArray *SFAsLayerArray(id object) {
+    if (!object) return nil;
+    if ([object isKindOfClass:[NSArray class]]) return object;
+    if ([object isKindOfClass:[NSSet class]]) return [(NSSet *)object allObjects];
+    if ([object isKindOfClass:[NSOrderedSet class]]) return [(NSOrderedSet *)object array];
+    if ([object isKindOfClass:[NSDictionary class]]) return [(NSDictionary *)object allValues];
+    if ([object respondsToSelector:@selector(allObjects)]) {
+        id values = ((id (*)(id, SEL))objc_msgSend)(object, @selector(allObjects));
+        NSArray *array = SFAsLayerArray(values);
+        if (array) return array;
+    }
+    if ([object respondsToSelector:@selector(count)]) {
+        @try {
+            NSMutableArray *array = [NSMutableArray array];
+            for (id item in object) [array addObject:item];
+            return array.count ? array : nil;
+        } @catch (NSException *e) {
+        }
+    }
+    return nil;
+}
+
 static NSMutableDictionary<NSString *, id> *SFAssertions(void) {
     static NSMutableDictionary *dict;
     static dispatch_once_t once;
@@ -355,34 +378,52 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
     if (!scene) return @[];
 
     @try {
-        // 1. 公开属性 layerManager.layers
+        // 1. layerManager.layers（可能是 NSSet / NSArray / 字典）
+        id manager = nil;
         if ([scene respondsToSelector:@selector(layerManager)]) {
-            id manager = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(layerManager));
-            if ([manager respondsToSelector:@selector(layers)]) {
-                id layers = ((id (*)(id, SEL))objc_msgSend)(manager, @selector(layers));
-                if ([layers isKindOfClass:[NSArray class]] && [layers count] > 0) return layers;
-            }
+            manager = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(layerManager));
         }
+        if (!manager) manager = SFGetIvar(scene, "_layerManager");
 
-        // 2. 直接读 _layerManager ivar
-        id manager = SFGetIvar(scene, "_layerManager");
         if (manager) {
-            for (NSString *sel in @[@"layers", @"_layers", @"allLayers"]) {
+            for (NSString *sel in @[@"layers", @"_layers", @"allLayers", @"_layerMap"]) {
                 SEL selector = NSSelectorFromString(sel);
                 if (![manager respondsToSelector:selector]) continue;
-                id layers = ((id (*)(id, SEL))objc_msgSend)(manager, selector);
-                if ([layers isKindOfClass:[NSArray class]] && [layers count] > 0) return layers;
+                id raw = ((id (*)(id, SEL))objc_msgSend)(manager, selector);
+                NSArray *array = SFAsLayerArray(raw);
+                if (array.count > 0) return array;
             }
+
+            // 直接翻 ivar，绕过封装
+            unsigned int count = 0;
+            Ivar *ivars = class_copyIvarList([manager class], &count);
+            for (unsigned int i = 0; i < count; i++) {
+                const char *type = ivar_getTypeEncoding(ivars[i]);
+                if (!type || type[0] != '@') continue;
+                id value = SFGetIvar(manager, ivar_getName(ivars[i]));
+                NSArray *array = SFAsLayerArray(value);
+                if (array.count > 0) {
+                    free(ivars);
+                    return array;
+                }
+            }
+            if (ivars) free(ivars);
+        }
+
+        // 2. scene 自己身上的图层容器
+        for (NSString *name in @[@"_layers", @"_layerManagerLayers", @"_sceneLayers"]) {
+            NSArray *array = SFAsLayerArray(SFGetIvar(scene, name.UTF8String));
+            if (array.count > 0) return array;
         }
 
         // 3. scene.uiPresentationManager 里的呈现图层
         id presentation = SFGetIvar(scene, "_uiPresentationManager");
         if (presentation) {
-            for (NSString *sel in @[@"layers", @"_layers"]) {
+            for (NSString *sel in @[@"layers", @"_layers", @"presentationLayers"]) {
                 SEL selector = NSSelectorFromString(sel);
                 if (![presentation respondsToSelector:selector]) continue;
-                id layers = ((id (*)(id, SEL))objc_msgSend)(presentation, selector);
-                if ([layers isKindOfClass:[NSArray class]] && [layers count] > 0) return layers;
+                NSArray *array = SFAsLayerArray(((id (*)(id, SEL))objc_msgSend)(presentation, selector));
+                if (array.count > 0) return array;
             }
         }
     } @catch (NSException *e) {
@@ -390,6 +431,29 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
     }
 
     return @[];
+}
+
+// 给诊断用：把 layerManager 上 layers 的原始类型打出来，确认它到底是不是空
++ (NSString *)layerStorageDescriptionForScene:(id)scene {
+    @try {
+        id manager = SFGetIvar(scene, "_layerManager");
+        if (!manager && [scene respondsToSelector:@selector(layerManager)]) {
+            manager = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(layerManager));
+        }
+        if (!manager) return @"(没有 layerManager)";
+        NSMutableArray *parts = [NSMutableArray array];
+        for (NSString *sel in @[@"layers", @"_layers", @"allLayers", @"_layerMap"]) {
+            SEL selector = NSSelectorFromString(sel);
+            if (![manager respondsToSelector:selector]) continue;
+            id raw = ((id (*)(id, SEL))objc_msgSend)(manager, selector);
+            [parts addObject:[NSString stringWithFormat:@"%@=%@(%@)", sel,
+                              raw ? NSStringFromClass([raw class]) : @"nil",
+                              [raw respondsToSelector:@selector(count)] ? @([(id)raw count]) : @"?"]];
+        }
+        return [parts componentsJoinedByString:@" "];
+    } @catch (NSException *e) {
+        return [NSString stringWithFormat:@"异常 %@", e.reason];
+    }
 }
 
 // App 进程是否在跑。只有跑着的 App 才有可宿主的 scene，

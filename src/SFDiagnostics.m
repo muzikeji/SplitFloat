@@ -181,13 +181,35 @@ void SFWriteHeartbeat(void) {
 
         NSArray *layers = [SFSceneRegistry layersForScene:scene];
         [out addObject:[NSString stringWithFormat:@"layers: %lu 个", (unsigned long)layers.count]];
+        [out addObject:[NSString stringWithFormat:@"图层容器原始值: %@",
+                        [SFSceneRegistry layerStorageDescriptionForScene:scene]]];
         for (id layer in layers) {
             [out addObject:[NSString stringWithFormat:@"  · %@", NSStringFromClass([layer class])]];
         }
 
         id presentation = SFGetIvar(scene, "_uiPresentationManager");
-        [out addObject:[NSString stringWithFormat:@"uiPresentationManager: %@",
+        [out addObject:[NSString stringWithFormat:@"uiPresentationManager(ivar): %@",
                         presentation ? NSStringFromClass([presentation class]) : @"(nil)"]];
+        id pm = nil;
+        if ([scene respondsToSelector:NSSelectorFromString(@"uiPresentationManager")]) {
+            pm = ((id (*)(id, SEL))objc_msgSend)(scene, NSSelectorFromString(@"uiPresentationManager"));
+        }
+        [out addObject:[NSString stringWithFormat:@"uiPresentationManager(getter): %@",
+                        pm ? NSStringFromClass([pm class]) : @"(nil)"]];
+        [out addObject:[NSString stringWithFormat:@"presenter 可建: %@",
+                        (pm && [pm respondsToSelector:NSSelectorFromString(@"createPresenterWithIdentifier:priority:")]) ? @"是" : @"否"]];
+
+        id settings = [scene respondsToSelector:@selector(settings)] ? ((id (*)(id, SEL))objc_msgSend)(scene, @selector(settings)) : nil;
+        if (settings) {
+            if ([settings respondsToSelector:NSSelectorFromString(@"deactivationReasons")]) {
+                unsigned long long reasons = ((unsigned long long (*)(id, SEL))objc_msgSend)(settings, NSSelectorFromString(@"deactivationReasons"));
+                [out addObject:[NSString stringWithFormat:@"deactivationReasons: %llu", reasons]];
+            }
+            if ([settings respondsToSelector:NSSelectorFromString(@"level")]) {
+                double level = ((double (*)(id, SEL))objc_msgSend)(settings, NSSelectorFromString(@"level"));
+                [out addObject:[NSString stringWithFormat:@"level: %.3f", level]];
+            }
+        }
 
         Class containerCls = NSClassFromString(@"_UISceneLayerHostContainerView");
         [out addObject:[NSString stringWithFormat:@"容器类可用: %@", containerCls ? @"是" : @"否"]];

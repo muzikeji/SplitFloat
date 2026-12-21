@@ -16,6 +16,7 @@
 + (BOOL)hasSceneForBundleIdentifier:(NSString *)bundleIdentifier;
 + (BOOL)isRunning:(NSString *)bundleIdentifier;
 + (NSArray *)layersForScene:(id)scene;
++ (NSString *)layerStorageDescriptionForScene:(id)scene;
 
 + (void)setScene:(id)scene foreground:(BOOL)foreground;
 

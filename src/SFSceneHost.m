@@ -23,6 +23,8 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 @property (nonatomic) NSUInteger lastLayerCount;
 @property (nonatomic) BOOL launchedByUs;
 @property (nonatomic) BOOL launchedToForeground;
+@property (nonatomic, strong) id presenter;
+@property (nonatomic, strong) UIView *presenterView;
 
 - (void)lookupAttempt:(NSUInteger)attempt completion:(SFSceneStartCompletion)completion;
 - (void)attachScene:(id)scene completion:(SFSceneStartCompletion)completion;
@@ -180,6 +182,27 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 
     SFLog(@"%@ 场景已挂载，图层 %lu 个", self.bundleIdentifier, (unsigned long)self.lastLayerCount);
 
+    // 图层 0 时换一条系统通道：用 scene 自己的呈现管理器把场景挂进一个 presenter 视图。
+    // iOS 16 上普通 App 的 scene 不会给 _UISceneLayerHostContainerView 产出 layer，
+    // 但 presenter 是系统自己用来把「非全屏场景」画进别的进程的官方机制。
+    if (self.lastLayerCount == 0) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            if (!self.started || !self.container || self.lastLayerCount > 0) return;
+            UIView *view = [self presenterViewForScene:self.scene];
+            if (view) {
+                for (UIView *sub in [((UIView *)self.container).subviews copy]) [sub removeFromSuperview];
+                view.frame = ((UIView *)self.container).bounds;
+                view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+                [((UIView *)self.container) addSubview:view];
+                self.presenterView = view;
+                self.lastLayerCount = 1;
+                SFFileLog(@"%@ presenter 通道已挂载", self.bundleIdentifier);
+                if (self.onLayersUpdated) self.onLayersUpdated(1);
+            }
+        });
+    }
+
     if (self.launchedToForeground) {
         // 前台拉起时切到了 App，挂好后回桌面，小窗留在最上层
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
@@ -214,6 +237,48 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
         }
     }
     [self rebuildLayers];
+}
+
+- (UIView *)presenterViewForScene:(id)scene {
+    @try {
+        id pm = nil;
+        SEL pmSel = NSSelectorFromString(@"uiPresentationManager");
+        if ([scene respondsToSelector:pmSel]) {
+            pm = ((id (*)(id, SEL))objc_msgSend)(scene, pmSel);
+        }
+        if (!pm) pm = SFGetIvar(scene, "_uiPresentationManager");
+        SFFileLog(@"%@ presenter: uiPresentationManager=%@", self.bundleIdentifier,
+                  pm ? NSStringFromClass([pm class]) : @"(nil)");
+        if (!pm) return nil;
+
+        SEL createSel = NSSelectorFromString(@"createPresenterWithIdentifier:priority:");
+        if (![pm respondsToSelector:createSel]) {
+            SFFileLog(@"%@ presenter: 没有 createPresenterWithIdentifier:priority:", self.bundleIdentifier);
+            return nil;
+        }
+        id presenter = ((id (*)(id, SEL, id, NSUInteger))objc_msgSend)(pm, createSel, @"SplitFloat", 0);
+        SFFileLog(@"%@ presenter 创建结果: %@", self.bundleIdentifier,
+                  presenter ? NSStringFromClass([presenter class]) : @"(nil)");
+        if (!presenter) return nil;
+
+        if ([presenter respondsToSelector:@selector(activate)]) {
+            BOOL ok = ((BOOL (*)(id, SEL))objc_msgSend)(presenter, @selector(activate));
+            SFFileLog(@"%@ presenter activate -> %d", self.bundleIdentifier, ok);
+        }
+        if (![presenter respondsToSelector:@selector(presentationView)]) {
+            SFFileLog(@"%@ presenter 没有 presentationView", self.bundleIdentifier);
+            return nil;
+        }
+        UIView *view = ((id (*)(id, SEL))objc_msgSend)(presenter, @selector(presentationView));
+        SFFileLog(@"%@ presenter view = %@", self.bundleIdentifier,
+                  view ? NSStringFromClass([view class]) : @"(nil)");
+        if (!view) return nil;
+        self.presenter = presenter;
+        return view;
+    } @catch (NSException *e) {
+        SFFileLog(@"presenter 通道异常: %@", e.reason);
+    }
+    return nil;
 }
 
 - (void)handleLayersChanged:(NSNotification *)note {
@@ -302,6 +367,15 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
         [sub removeFromSuperview];
     }
     [containerView removeFromSuperview];
+
+    @try {
+        if (self.presenter && [self.presenter respondsToSelector:@selector(deactivate)]) {
+            ((void (*)(id, SEL))objc_msgSend)(self.presenter, @selector(deactivate));
+        }
+    } @catch (NSException *e) {
+    }
+    self.presenter = nil;
+    self.presenterView = nil;
 
     self.container = nil;
     self.contentView = nil;
