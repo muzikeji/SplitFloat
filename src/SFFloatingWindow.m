@@ -4,6 +4,7 @@
 #import "SFPreferences.h"
 #import "SFUtil.h"
 #import "SFConfig.h"
+#import "SFDiagnostics.h"
 
 static const CGFloat SFStripHeight = 30.0;
 static const CGFloat SFMinimizeHitSize = 44.0;
