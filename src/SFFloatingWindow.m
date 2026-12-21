@@ -37,6 +37,8 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
 @property (nonatomic) CGPoint panStartPoint;
 @property (nonatomic) BOOL started;
 @property (nonatomic) BOOL minimized;
+@property (nonatomic) BOOL raisePending;      // 同一次触摸里只排一次置顶
+@property (nonatomic) BOOL swipeVetoed;       // 这次拖动方向不对（横划/下滑），别关窗
 
 @end
 
@@ -419,21 +421,36 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
 #pragma mark - 底部上划关闭
 
 - (void)handleSwipeUpPan:(UIPanGestureRecognizer *)gesture {
+    // 用窗口坐标（window == nil 的等价写法），卡片自己正在被 transform，不能拿它当参照
     CGPoint translation = [gesture translationInView:nil];
 
     switch (gesture.state) {
         case UIGestureRecognizerStateBegan: {
+            self.swipeVetoed = NO;
             [self bringToFront];
+            [self scheduleRaise];
             [UIView animateWithDuration:0.12 animations:^{ self.swipeUpGlyph.alpha = 1.0; }];
             break;
         }
 
         case UIGestureRecognizerStateChanged: {
-            CGFloat dy = MIN(0.0, translation.y);
-            CGFloat progress = MIN(1.0, -dy / 130.0);
-            self.transform = CGAffineTransformMakeTranslation(0.0, dy * 0.92);
-            self.alpha = 1.0 - progress * 0.35;
-            self.swipeUpGlyph.alpha = 0.42 + progress * 0.58;
+            if (!self.swipeVetoed) {
+                // 方向不对（下滑、或者明显是横划）就立刻放弃，交给 App 自己处理，别把窗口拖走
+                if (translation.y > -6.0 || fabs(translation.y) < fabs(translation.x) * 1.2) {
+                    self.swipeVetoed = YES;
+                    [UIView animateWithDuration:0.18 animations:^{
+                        self.transform = CGAffineTransformIdentity;
+                        self.alpha = 1.0;
+                        self.swipeUpGlyph.alpha = 0.42;
+                    }];
+                    break;
+                }
+                CGFloat dy = MIN(0.0, translation.y);
+                CGFloat progress = MIN(1.0, -dy / 130.0);
+                self.transform = CGAffineTransformMakeTranslation(0.0, dy * 0.92);
+                self.alpha = 1.0 - progress * 0.35;
+                self.swipeUpGlyph.alpha = 0.42 + progress * 0.58;
+            }
             break;
         }
 
@@ -441,7 +458,7 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
         case UIGestureRecognizerStateCancelled: {
             CGFloat dy = translation.y;
             CGFloat velocity = [gesture velocityInView:nil].y;
-            if (dy < -70.0 || velocity < -650.0) {
+            if (!self.swipeVetoed && (dy < -70.0 || velocity < -650.0)) {
                 [self animateSwipeUpClose];
             } else {
                 [UIView animateWithDuration:0.26 delay:0
@@ -500,13 +517,35 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     }
 }
 
-// 任何一根手指在这张卡上按下 → 这张卡立刻到最上层。
-// 放在 sendEvent: 里、且在 super 之前做，触摸还没分发就开始重排，不会打断 App 的手势。
+// 排在下一个 runloop 再动层级：hitTest / sendEvent 期间改窗口顺序容易被系统打断手势。
+- (void)scheduleRaise {
+    if (self.raisePending || self.minimized || self.hidden) return;
+    self.raisePending = YES;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        self.raisePending = NO;
+        if (self.minimized || self.hidden) return;
+        if (self.onRequestRaise) self.onRequestRaise(self);
+    });
+}
+
+// hitTest 是唯一一定会在「手指按下、且点落在这张卡上」时被调到的位置。
+// 卡片里的 App 画面由 App 自己的 window 承接触摸，sendEvent: 有时根本不会走到，所以两边都挂。
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    if (hit && event.type == UIEventTypeTouches) {
+        [self scheduleRaise];
+    }
+    return hit;
+}
+
 - (void)sendEvent:(UIEvent *)event {
     if (event.type == UIEventTypeTouches) {
         for (UITouch *touch in event.allTouches) {
             if (touch.phase == UITouchPhaseBegan) {
-                if (self.onRequestRaise) self.onRequestRaise(self);
+                [self scheduleRaise];
                 break;
             }
         }
@@ -524,14 +563,15 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     if (gestureRecognizer != self.swipeUpPan) return YES;
     if (!self.swipeUpPan) return NO;
 
+    // 只判断「手指起点在卡片底部一条、且不在右下角缩放手柄上」。
+    // 方向判断必须放在 handleSwipeUpPan: 里做：手势还没识别时 translation 恒为 0，
+    // 在这里读它会让这个手势永远不 begin（就是之前「上划没反应」的原因）。
     CGPoint point = [self.swipeUpPan locationInView:_cardView];
     CGFloat height = _cardView.bounds.size.height;
     if (point.y < height - SFSwipeUpZone) return NO;
-    if (CGRectContainsPoint(_cornerHandle.frame, point)) return NO;
 
-    CGPoint translation = [self.swipeUpPan translationInView:_cardView];
-    if (translation.y > -8.0) return NO;
-    if (fabs(translation.y) < fabs(translation.x) * 1.2) return NO;
+    CGRect corner = CGRectInset(_cornerHandle.frame, -4.0, -4.0);
+    if (_cornerHandle && !_cornerHandle.hidden && CGRectContainsPoint(corner, point)) return NO;
     return YES;
 }
 

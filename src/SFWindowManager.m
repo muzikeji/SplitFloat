@@ -665,15 +665,19 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     NSString *bundleIdentifier = window.appInfo.bundleIdentifier;
     if (bundleIdentifier.length == 0) return;
 
-    // 已经是最上层就什么都不做（每根手指按下都会走这里，不能反复改层级）
-    if ([self.openOrder.lastObject isEqualToString:bundleIdentifier]) return;
-
-    [self.openOrder removeObject:bundleIdentifier];
-    [self.openOrder addObject:bundleIdentifier];
+    BOOL alreadyTop = [self.openOrder.lastObject isEqualToString:bundleIdentifier];
+    if (!alreadyTop) {
+        [self.openOrder removeObject:bundleIdentifier];
+        [self.openOrder addObject:bundleIdentifier];
+    }
+    // 即使已经在 openOrder 末尾也照着重排一次：窗口自己 becomeKeyWindow 时会把
+    // windowLevel 往上顶（highest+1），不重排就会和 openOrder 脱节，出现「点了不动」。
     [self restack];
 
-    // 缩小图标也要跟着换个槽位，视觉顺序才和 z 序一致
-    [self layoutMinimizedIcons];
+    if (!alreadyTop) {
+        // 缩小图标也要跟着换个槽位，视觉顺序才和 z 序一致
+        [self layoutMinimizedIcons];
+    }
 }
 
 - (void)restack {
