@@ -1,6 +1,6 @@
 Package: com.muzikeji.splitfloat
 Name: SplitFloat
-Version: 3.2.2
+Version: 3.2.3
 Architecture: iphoneos-arm64
 Description: iOS 16/17 悬浮窗插件：直接接管系统原生呈现通道把 App 画进悬浮窗，原生屏比例无黑边，支持多开、底部上划关闭、缩小成图标、键盘/相机；放大即切回 App 原生全屏。
 Maintainer: SplitFloat

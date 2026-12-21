@@ -19,6 +19,7 @@
 /// 用户点了这张卡（想把它提到最上层），由 manager 统一重排 z 序
 @property (nonatomic, copy) void (^onRequestRaise)(SFFloatingWindow *window);
 @property (nonatomic) CGFloat levelOffset;   // 由 manager 分配，保证新开的小窗压住旧的
+@property (nonatomic, readonly) BOOL minimized;  // 已缩成角落图标（此时不该吃触摸）
 
 - (instancetype)initWithAppInfo:(SFAppInfo *)appInfo;
 
