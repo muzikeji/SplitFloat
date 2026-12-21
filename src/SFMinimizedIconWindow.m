@@ -2,7 +2,6 @@
 #import "SFUtil.h"
 #import "SFConfig.h"
 #import "SFAppInfo.h"
-#import "SFEdgeHandleWindow.h"
 #import "SFPreferences.h"
 
 static const CGFloat SFIconGap        = 10.0;
@@ -57,7 +56,7 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
 @property (nonatomic, strong) SFMinimizedTileView *mirrorTile;
 @property (nonatomic) BOOL removed;
 @property (nonatomic) CGFloat currentSize;
-@property (nonatomic) BOOL collapsed;
+@property (nonatomic, readwrite) BOOL collapsed;
 @property (nonatomic, strong) NSTimer *autoHideTimer;
 @property (nonatomic) CGPoint dragStartCenter;
 @property (nonatomic) CGPoint dragStartPoint;
@@ -249,11 +248,19 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
     self.autoHideTimer = nil;
 }
 
+- (CGFloat)autoHideDelay {
+    CGFloat preset = [SFPreferences floatForKey:@"SFMinimizedIconAutoHideDelay"
+                                      fallback:SFMinimizedAutoHideDelay];
+    if (preset < 0.0) {   // -1 = 自定义，用后面那个滑块
+        return MAX(1.0, [SFPreferences floatForKey:@"SFMinimizedIconAutoHideCustom" fallback:15.0]);
+    }
+    return preset;
+}
+
 - (void)scheduleAutoHide {
     [self cancelAutoHide];
     if (self.removed || self.collapsed) return;
-    CGFloat delay = [SFPreferences floatForKey:@"SFMinimizedIconAutoHideDelay"
-                                      fallback:SFMinimizedAutoHideDelay];
+    CGFloat delay = [self autoHideDelay];
     if (delay <= 0.5) return;   // 0 = 不自动收纳
     self.autoHideTimer = [NSTimer scheduledTimerWithTimeInterval:delay
                                                          target:self
@@ -271,45 +278,39 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
     if (self.removed || self.collapsed) return;
     self.collapsed = YES;
 
-    CGSize screen = SFScreenBounds().size;
-    CGRect pill = [SFEdgeHandleWindow pillScreenFrame];
-    CGPoint center = CGPointMake(screen.width - 20.0, screen.height / 2.0);
-    if (pill.size.width > 0) {
-        center = CGPointMake(CGRectGetMidX(pill), CGRectGetMidY(pill));
-    }
-    CGFloat size = SFCollapsedSize;
-    CGRect target = CGRectMake(center.x - size / 2.0, center.y - size / 2.0, size, size);
-
-    [UIView animateWithDuration:0.3 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.2
-                        options:UIViewAnimationOptionCurveEaseInOut animations:^{
-        self.frame = target;
-        self.mirrorWindow.frame = target;
-        self.alpha = 0.92;
-        self.mirrorWindow.alpha = 0.92;
-        [self applyFrames];
-    } completion:nil];
+    // 不再浮在屏幕上（也不贴在把手上）：收进「把手面板顶部」，
+    // 用户点把手打开面板就能在第一条看到它，点一下即还原。
+    [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        self.alpha = 0.0;
+        self.transform = CGAffineTransformMakeScale(0.72, 0.72);
+        self.mirrorWindow.alpha = 0.0;
+        self.mirrorWindow.transform = CGAffineTransformMakeScale(0.72, 0.72);
+    } completion:^(BOOL finished) {
+        self.hidden = YES;
+        self.mirrorWindow.hidden = YES;
+        self.transform = CGAffineTransformIdentity;
+        self.mirrorWindow.transform = CGAffineTransformIdentity;
+    }];
 }
 
-- (void)expandFromHandleAnimated {
+- (void)restoreFromAutoHide {
     if (self.removed || !self.collapsed) return;
     self.collapsed = NO;
 
-    CGFloat size = [self preferredSize];
-    CGSize screen = SFScreenBounds().size;
-    CGFloat x = self.alignRight ? screen.width - size - SFIconMargin : SFIconMargin;
-    CGFloat y = [self savedY];
-    if (isnan(y)) y = [self defaultYForSize:size];
-    y = MAX(SFTopInset() + 4.0, MIN(y, screen.height - size - 60.0));
-    CGRect target = CGRectMake(x, y, size, size);
+    [self layoutInSlot];
+    self.hidden = NO;
+    self.mirrorWindow.hidden = NO;
+    self.alpha = 0.0;
+    self.mirrorWindow.alpha = 0.0;
+    self.transform = CGAffineTransformMakeScale(0.8, 0.8);
+    self.mirrorWindow.transform = self.transform;
 
-    [UIView animateWithDuration:0.3 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.2
-                        options:UIViewAnimationOptionCurveEaseInOut animations:^{
-        self.frame = target;
-        self.mirrorWindow.frame = target;
+    [UIView animateWithDuration(0.22) animations:^{
         self.alpha = 1.0;
         self.mirrorWindow.alpha = 1.0;
-        [self applyFrames];
-    } completion:nil];
+        self.transform = CGAffineTransformIdentity;
+        self.mirrorWindow.transform = CGAffineTransformIdentity;
+    }];
 
     [self scheduleAutoHide];
 }
@@ -318,10 +319,6 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
 
 - (void)handleTap {
     [self cancelAutoHide];
-    if (self.collapsed) {
-        // 收纳在把手上时点一下：先弹回正常大小，再把小窗还原
-        [self expandFromHandleAnimated];
-    }
     if (self.onTap) self.onTap(self);
 }
 
@@ -338,7 +335,6 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
     switch (gesture.state) {
         case UIGestureRecognizerStateBegan: {
             [self cancelAutoHide];
-            if (self.collapsed) [self expandFromHandleAnimated];
             self.dragging = YES;
             self.dragStartCenter = self.center;
             self.dragStartPoint = point;

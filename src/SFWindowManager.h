@@ -5,6 +5,7 @@
 
 #import <UIKit/UIKit.h>
 #import "SFAppInfo.h"
+#import "SFMinimizedIconWindow.h"
 
 @interface SFWindowManager : NSObject <UIGestureRecognizerDelegate>
 
@@ -26,5 +27,9 @@
 - (void)openFloatingForBundleIdentifier:(NSString *)bundleIdentifier;
 - (void)closeFloatingWindowForBundleIdentifier:(NSString *)bundleIdentifier;
 - (void)closeAllFloatingWindows;
+/// 已自动收起（不显示在屏幕上）的缩小图标，按打开顺序返回；面板顶部会展示它们
+- (NSArray<SFMinimizedIconWindow *> *)autoHiddenIcons;
+/// 把某个 App 的小窗从「已收纳」还原出来
+- (void)restoreWindowForBundleIdentifier:(NSString *)bundleIdentifier;
 
 @end

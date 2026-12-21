@@ -13,7 +13,7 @@
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 @end
 
-static NSString *const kSFVersion = @"3.0.0";
+static NSString *const kSFVersion = @"3.4.0";
 
 // 在设置里直接做自检：设置面板本身能加载（说明 bundle 没问题），
 // 那就让它替我们去查「插件本体到底有没有被 SpringBoard 加载」。
@@ -245,6 +245,13 @@ static void SFRespring(void) {
     if (!_specifiers) {
         NSMutableArray *specs = [NSMutableArray array];
 
+        [specs addObject:[self group:@"MuziSplit · 功能简介"
+                              footer:@"把任意 App 装进一个悬浮小窗里跑，画面是实时的，不是截图。\n"
+                                     @"· 多开：默认最多 5 个，点任意位置即置顶\n"
+                                     @"· 画面锁屏幕比例，App 原生全屏，四周不留黑边\n"
+                                     @"· 小窗里键盘、相机、扫码都能正常用\n"
+                                     @"· 点顶部横条 → 切回 App 原生全屏；右上角 × → 缩成图标\n"
+                                     @"· 缩小的图标可上下拖、闲置自动收纳，收起后仍能从把手面板顶部还原"]];
         [specs addObject:[self group:@"唤出方式"
                               footer:@"把手和手势至少留一个：把手关掉时会变成一个几乎看不见的小点，仍然可以点开。改完立即生效。"]];
         [specs addObject:[self switchRow:@"右缘把手" key:@"SFEnableEdgeHandle" fallback:YES]];
@@ -271,9 +278,11 @@ static void SFRespring(void) {
         [specs addObject:[self sliderRow:@"图标大小" key:@"SFMinimizedIconSize"
                                 fallback:52 min:36 max:84 interval:1]];
         [specs addObject:[self segmentRow:@"无操作自动收纳" key:@"SFMinimizedIconAutoHideDelay"
-                                   values:@[@0, @5, @10, @30, @60]
-                                   titles:@[@"关", @"5 秒", @"10 秒", @"30 秒", @"60 秒"]
+                                   values:@[@0, @1, @5, @10, @30, @60, @(-1)]
+                                   titles:@[@"关", @"1 秒", @"5 秒", @"10 秒", @"30 秒", @"60 秒", @"自定义"]
                                  fallback:@10]];
+        [specs addObject:[self sliderRow:@"自定义收纳秒数" key:@"SFMinimizedIconAutoHideCustom"
+                                fallback:15 min:1 max:300 interval:1]];
 
         [specs addObject:[self group:@"窗口行为"
                               footer:@"键盘 / 相机走独立高层级窗口，小窗里才能正常打字和扫码。"]];
@@ -292,18 +301,26 @@ static void SFRespring(void) {
                               footer:@"后台渲染：拦截系统的场景去激活，让小窗里的 App 真正出画面。默认关闭，开启后如果 SpringBoard 变得不稳定就先关掉它。"]];
         [specs addObject:[self switchRow:@"后台渲染（场景保活）" key:@"SFEnableKeepAlive" fallback:NO]];
 
+        [specs addObject:[self group:@"手势与操作"
+                              footer:@"小窗上\n"
+                                     @"· 顶部细条轻点 → 切回该 App 原生全屏\n"
+                                     @"· 顶部细条拖动 → 移动小窗；右上角 × → 缩成图标\n"
+                                     @"· 卡片任意位置按下 → 立刻置顶\n"
+                                     @"· 底部往上划，超过卡片一半 → 关闭小窗（跟手，不用松手）\n"
+                                     @"· 右下角斜箭头拖动 → 等比例缩放（热区 64pt，箭头常显）\n"
+                                     @"· 双指长按 → 直接关闭\n\n"
+                                     @"缩小的图标\n"
+                                     @"· 上下拖动 → 挪开位置，避开别的 App 的关键按钮\n"
+                                     @"· 轻点 → 还原小窗；长按 → 直接关掉\n"
+                                     @"· 闲置到设定时间 → 自动收起，从把手面板顶部还原\n\n"
+                                     @"唤出\n"
+                                     @"· 点右缘把手 → 打开 App 面板；长按把手 → 进设置\n"
+                                     @"· 桌面多指双击 → 打开 App 面板\n"
+                                     @"· 桌面长按 App 图标 → 菜单里的「悬浮启动」"]];
         [specs addObject:[self group:@"维护"
-                              footer:[NSString stringWithFormat:@"SplitFloat %@ · 设置写在同一份 plist，插件实时读取\n日志：/var/mobile/Library/Caches/SplitFloat.log", kSFVersion]]];
+                              footer:[NSString stringWithFormat:@"MuziSplit %@ · 改完立即生效，无需注销（换唤出方式建议注销一次）", kSFVersion]]];
         [specs addObject:[self buttonRow:@"恢复默认值" detail:nil action:@selector(resetSettings)]];
         [specs addObject:[self buttonRow:@"注销 SpringBoard" detail:@"改完唤起方式后建议注销一次" action:@selector(respringDevice)]];
-
-        [specs addObject:[self buttonRow:@"测试加载 dylib（查 dyld 报错）"
-                                  detail:@"在设置 App 里试着 dlopen 一次"
-                                  action:@selector(testDylibLoad)]];
-
-        PSSpecifier *diagGroup = [PSSpecifier groupSpecifierWithName:@"诊断"];
-        [diagGroup setProperty:SFBundleDiagnosis() forKey:@"footerText"];
-        [specs addObject:diagGroup];
 
         _specifiers = specs;
     }

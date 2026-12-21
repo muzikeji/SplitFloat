@@ -16,8 +16,10 @@
 @property (nonatomic) BOOL alignRight;      // 右上角 / 左上角
 
 - (instancetype)initWithAppInfo:(SFAppInfo *)appInfo;
+@property (nonatomic, readonly) BOOL collapsed;   // 已自动收起（从把手面板顶部还原）
 - (void)layoutInSlot;
 - (void)present;
+- (void)restoreFromAutoHide;   // 从「自动收起」状态弹回屏幕
 - (void)remove;
 
 @end

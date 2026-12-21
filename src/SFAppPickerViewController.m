@@ -1,11 +1,15 @@
 #import "SFAppPickerViewController.h"
 #import <dispatch/dispatch.h>
+#import <objc/runtime.h>
 #import "SFAppListProvider.h"
 #import "SFUtil.h"
 #import "SFConfig.h"
 #import "SFSceneRegistry.h"
+#import "SFWindowManager.h"
+#import "SFMinimizedIconWindow.h"
 
 static NSString *const SFAppCellIdentifier = @"SFAppCell";
+static char kSFHiddenBundleIDKey;
 
 #pragma mark - 单元格
 
@@ -71,6 +75,8 @@ static NSString *const SFAppCellIdentifier = @"SFAppCell";
 @property (nonatomic, strong) NSArray<SFAppInfo *> *allApps;
 @property (nonatomic, strong) NSArray<SFAppInfo *> *filteredApps;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, UIImage *> *iconCache;
+@property (nonatomic, strong) UIScrollView *hiddenStrip;   // 顶部：自动收纳起来的小窗
+@property (nonatomic, assign) BOOL hasHiddenStrip;
 
 - (void)buildBottomBar;
 - (void)handleDiagnostics;
@@ -87,6 +93,7 @@ static NSString *const SFAppCellIdentifier = @"SFAppCell";
 
     [self buildBackground];
     [self buildHeader];
+    [self buildHiddenStrip];
     [self buildSearchBar];
     [self buildTableView];
     [self buildBottomBar];
@@ -140,8 +147,56 @@ static NSString *const SFAppCellIdentifier = @"SFAppCell";
     [self.view addSubview:gear];
 }
 
+// 自动收起来的缩小图标在这里（面板顶部），点一下即可还原成小窗
+- (void)buildHiddenStrip {
+    NSArray<SFMinimizedIconWindow *> *hidden = [[SFWindowManager sharedInstance] autoHiddenIcons];
+    if (hidden.count == 0) return;
+
+    self.hasHiddenStrip = YES;
+    CGFloat top = SFTopInset() + 46.0;
+    CGFloat height = 76.0;
+
+    _hiddenStrip = [[UIScrollView alloc] initWithFrame:CGRectMake(0, top, self.view.bounds.size.width, height)];
+    _hiddenStrip.showsHorizontalScrollIndicator = NO;
+    _hiddenStrip.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [self.view addSubview:_hiddenStrip];
+
+    UILabel *caption = [[UILabel alloc] initWithFrame:CGRectMake(20, 0, 200, 14)];
+    caption.text = @"已收纳（点一下还原）";
+    caption.textColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+    caption.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightMedium];
+    [_hiddenStrip addSubview:caption];
+
+    CGFloat x = 16.0;
+    for (SFMinimizedIconWindow *icon in hidden) {
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+        button.frame = CGRectMake(x, 18, 52, 52);
+        button.layer.cornerRadius = 52 * 0.225;
+        button.layer.cornerCurve = kCACornerCurveContinuous;
+        button.clipsToBounds = YES;
+        button.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.1];
+        UIImage *image = icon.appInfo.icon ?: [SFAppInfo iconForBundleIdentifier:icon.appInfo.bundleIdentifier];
+        [button setImage:image forState:UIControlStateNormal];
+        button.imageView.contentMode = UIViewContentModeScaleAspectFit;
+        button.accessibilityLabel = icon.appInfo.displayName;
+        [button addTarget:self action:@selector(handleHiddenIconTap:) forControlEvents:UIControlEventTouchUpInside];
+        objc_setAssociatedObject(button, &kSFHiddenBundleIDKey,
+                                 icon.appInfo.bundleIdentifier, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [_hiddenStrip addSubview:button];
+        x += 52.0 + 10.0;
+    }
+    _hiddenStrip.contentSize = CGSizeMake(x + 16.0, height);
+}
+
+- (void)handleHiddenIconTap:(UIButton *)sender {
+    NSString *bundleIdentifier = objc_getAssociatedObject(sender, &kSFHiddenBundleIDKey);
+    if (bundleIdentifier.length == 0) return;
+    if (self.onDismiss) self.onDismiss();
+    [[SFWindowManager sharedInstance] restoreWindowForBundleIdentifier:bundleIdentifier];
+}
+
 - (void)buildSearchBar {
-    CGFloat top = SFTopInset() + 48;
+    CGFloat top = SFTopInset() + (self.hasHiddenStrip ? 126.0 : 48.0);
     _searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(12, top, self.view.bounds.size.width - 24, 40)];
     _searchBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     _searchBar.delegate = self;
@@ -193,7 +248,7 @@ static NSString *const SFAppCellIdentifier = @"SFAppCell";
 }
 
 - (void)buildTableView {
-    CGFloat top = SFTopInset() + 92;
+    CGFloat top = SFTopInset() + (self.hasHiddenStrip ? 170.0 : 92.0);
     _tableView = [[UITableView alloc] initWithFrame:CGRectMake(0, top,
                                                                self.view.bounds.size.width,
                                                                self.view.bounds.size.height - top)

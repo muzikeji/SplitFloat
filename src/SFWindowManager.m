@@ -150,7 +150,7 @@
     banner.rootViewController.view.backgroundColor = [UIColor clearColor];
 
     UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, width, height)];
-    label.text = @"SplitFloat 已加载 · 右缘把手可唤出";
+    label.text = @"MuziSplit 已加载 · 右缘把手可唤出";
     label.textColor = [UIColor whiteColor];
     label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
     label.textAlignment = NSTextAlignmentCenter;
@@ -730,6 +730,15 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     [icon remove];
     [self.minimizedIcons removeObjectForKey:bundleIdentifier];
     [self layoutMinimizedIcons];
+}
+
+- (NSArray<SFMinimizedIconWindow *> *)autoHiddenIcons {
+    NSMutableArray *hidden = [NSMutableArray array];
+    for (NSString *bundleIdentifier in self.openOrder) {
+        SFMinimizedIconWindow *icon = self.minimizedIcons[bundleIdentifier];
+        if (icon && icon.collapsed) [hidden addObject:icon];
+    }
+    return hidden;
 }
 
 - (void)layoutMinimizedIcons {

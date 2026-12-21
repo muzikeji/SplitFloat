@@ -29,7 +29,7 @@ static NSString *const kKeyKillOnClose     = @"SFKillAppOnClose";
     self.view.backgroundColor = [UIColor colorWithWhite:0.07 alpha:0.97];
 
     UILabel *title = [[UILabel alloc] init];
-    title.text = @"SplitFloat 设置";
+    title.text = @"MuziSplit 设置";
     title.font = [UIFont systemFontOfSize:22 weight:UIFontWeightBold];
     title.textColor = [UIColor whiteColor];
 
