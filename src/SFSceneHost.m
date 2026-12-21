@@ -5,6 +5,7 @@
 #import "SFUtil.h"
 #import "SFPreferences.h"
 #import "SFConfig.h"
+#import "SFDiagnostics.h"
 
 // 图层宿主视图分两类：普通图层挂进容器；键盘/相机这类外部图层要单独放大窗口，
 // 否则会被小窗裁剪掉
