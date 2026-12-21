@@ -13,7 +13,7 @@
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 @end
 
-static NSString *const kSFVersion = @"3.4.4";
+static NSString *const kSFVersion = @"3.5.0";
 
 // 在设置里直接做自检：设置面板本身能加载（说明 bundle 没问题），
 // 那就让它替我们去查「插件本体到底有没有被 SpringBoard 加载」。
@@ -241,19 +241,56 @@ static void SFRespring(void) {
     return spec;
 }
 
+// 一行「ⓘ 说明」：分组里的文字说明不再铺在界面上，点开才看
+- (PSSpecifier *)infoRow:(NSString *)title text:(NSString *)text {
+    PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title
+                                                      target:self
+                                                         set:nil
+                                                         get:nil
+                                                      detail:nil
+                                                        cell:PSButtonCell
+                                                        edit:nil];
+    [spec setProperty:NSStringFromSelector(@selector(showInfo:)) forKey:@"actionSelector"];
+    [spec setButtonAction:@selector(showInfo:)];
+    [spec setProperty:text forKey:@"SFInfoText"];
+    return spec;
+}
+
+- (void)showInfo:(PSSpecifier *)specifier {
+    NSString *text = [specifier propertyForKey:@"SFInfoText"];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[specifier name]
+                                                                  message:text
+                                                           preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (NSArray *)specifiers {
     if (!_specifiers) {
         NSMutableArray *specs = [NSMutableArray array];
 
-        [specs addObject:[self group:@"MuziSplit · 功能简介"
-                              footer:@"把任意 App 装进一个悬浮小窗里跑，画面是实时的，不是截图。\n"
-                                     @"· 多开：默认最多 5 个，点任意位置即置顶\n"
-                                     @"· 画面锁屏幕比例，App 原生全屏，四周不留黑边\n"
-                                     @"· 小窗里键盘、相机、扫码都能正常用\n"
-                                     @"· 点顶部横条 → 切回 App 原生全屏；右上角 × → 缩成图标\n"
-                                     @"· 缩小的图标可上下拖、闲置自动收纳，收起后仍能从把手面板顶部还原"]];
-        [specs addObject:[self group:@"唤出方式"
-                              footer:@"把手和手势至少留一个：把手关掉时会变成一个几乎看不见的小点，仍然可以点开。改完立即生效。"]];
+        // ---- 分组 1：功能与手势（只有一行，点开看全文）----
+        [specs addObject:[self group:@"MuziSplit" footer:nil]];
+        [specs addObject:[self infoRow:@"ⓘ 玩法与手势"
+                                  text:@"把任意 App 装进悬浮小窗里实时运行，可以同时开多个。\n\n"
+                                       @"小窗上：\n"
+                                       @"· 顶部细条轻点 → 切回 App 原生全屏\n"
+                                       @"· 顶部细条拖动 → 移动；右上角 × → 缩成图标\n"
+                                       @"· 卡片任意位置按下 → 立刻置顶\n"
+                                       @"· 底部往上划超过一半 → 关闭（跟手，不用松手）\n"
+                                       @"· 右下角斜箭头拖动 → 等比例缩放\n"
+                                       @"· 双指长按 → 直接关闭\n\n"
+                                       @"缩小后的图标：\n"
+                                       @"· 上下拖动 → 挪开位置，避开别的 App 的按钮\n"
+                                       @"· 轻点 → 还原小窗；长按 → 直接关掉\n"
+                                       @"· 闲置到设定时间 → 自动收起，从把手面板顶部还原\n\n"
+                                       @"唤出：\n"
+                                       @"· 点右缘把手 → App 面板；长按把手 → 设置\n"
+                                       @"· 桌面多指双击 → App 面板\n"
+                                       @"· 桌面长按 App 图标 → 「悬浮启动」"]];
+
+        // ---- 分组 2：唤出 ----
+        [specs addObject:[self group:@"唤出" footer:nil]];
         [specs addObject:[self switchRow:@"右缘把手" key:@"SFEnableEdgeHandle" fallback:YES]];
         [specs addObject:[self sliderRow:@"把手透明度" key:@"SFEdgeHandleAlpha"
                                 fallback:0.35 min:0.05 max:1.0 interval:0.05]];
@@ -262,19 +299,41 @@ static void SFRespring(void) {
                                    titles:@[@"白", @"灰", @"蓝", @"绿", @"黄"]
                                  fallback:@"#FFFFFF"]];
         [specs addObject:[self switchRow:@"桌面多指双击" key:@"SFEnableSummonGesture" fallback:YES]];
-        [specs addObject:[self switchRow:@"图标长按「悬浮启动」" key:@"SFEnableIconMenu" fallback:YES]];
         [specs addObject:[self segmentRow:@"手指数" key:@"SFSummonTouchCount"
                                    values:@[@2, @3, @4]
                                    titles:@[@"两指", @"三指", @"四指"]
                                  fallback:@3]];
+        [specs addObject:[self switchRow:@"图标长按「悬浮启动」" key:@"SFEnableIconMenu" fallback:YES]];
+        [specs addObject:[self infoRow:@"ⓘ 关于唤出"
+                                  text:@"把手和手势至少留一个：把手关掉时会缩成一个几乎看不见的小点，仍可点开。\n\n"
+                                       @"把手可以上下拖动换位置，透明度越低越不碍眼；颜色改的是把手本体、描边和箭头。\n\n"
+                                       @"多指双击在桌面上生效：几根手指同时轻点屏幕即打开 App 面板。\n\n"
+                                       @"「图标长按悬浮启动」打开后，桌面长按任意 App 图标，菜单里会多一项，点一下直接开小窗。"]];
 
-        [specs addObject:[self group:@"小窗尺寸"
-                              footer:@"小窗比例和屏幕完全一致，App 画面正好铺满、没有黑边，所以只需要调宽度。\n只影响之后新打开的小窗；已有小窗拖右下角即可等比例缩放。\n关闭小窗：在卡片最底部往上划（或双指长按）。"]];
+        // ---- 分组 3：小窗 ----
+        [specs addObject:[self group:@"小窗" footer:nil]];
         [specs addObject:[self sliderRow:@"宽度占屏比" key:@"SFWindowWidthRatio"
                                 fallback:0.62 min:0.3 max:0.95 interval:0.01]];
+        [specs addObject:[self switchRow:@"键盘 / 相机独立图层" key:@"SFEnableExternalLayerWindow" fallback:YES]];
+        [specs addObject:[self switchRow:@"小窗压过系统弹窗" key:@"SFHighWindowLevel" fallback:YES]];
+        [specs addObject:[self switchRow:@"关闭小窗时结束 App" key:@"SFKillAppOnClose" fallback:NO]];
+        [specs addObject:[self segmentRow:@"最多同时小窗" key:@"SFMaxWindows"
+                                   values:@[@3, @4, @5]
+                                   titles:@[@"3 个", @"4 个", @"5 个"]
+                                 fallback:@5]];
+        [specs addObject:[self segmentRow:@"缩小时的图标位置" key:@"SFMinimizeTopRight"
+                                   values:@[@1, @0]
+                                   titles:@[@"右上角", @"左上角"]
+                                 fallback:@1]];
+        [specs addObject:[self infoRow:@"ⓘ 关于小窗"
+                                  text:@"小窗比例和屏幕完全一致，App 画面铺满、没有黑边，所以只调宽度。\n"
+                                       @"只影响之后新开的小窗；已有小窗拖右下角即可等比例缩放。\n\n"
+                                       @"键盘 / 相机：App 里的输入框和扫码需要独立的高层级窗口才正常，默认开。\n\n"
+                                       @"小窗压过系统弹窗：关掉后小窗会退到系统提醒下面，个别机型更稳。\n\n"
+                                       @"超过数量上限时会自动收起最早打开的那个。"]];
 
-        [specs addObject:[self group:@"缩小图标"
-                              footer:@"缩成图标后可以上下拖动，避开别的 App 的关键按钮；拖动后的位置会记住。\n「无操作自动收纳」到时间后图标会缩进右缘把手（或左上角把手位置），点一下立刻还原。"]];
+        // ---- 分组 4：缩小图标 ----
+        [specs addObject:[self group:@"缩小图标" footer:nil]];
         [specs addObject:[self sliderRow:@"图标大小" key:@"SFMinimizedIconSize"
                                 fallback:52 min:36 max:84 interval:1]];
         [specs addObject:[self segmentRow:@"无操作自动收纳" key:@"SFMinimizedIconAutoHideDelay"
@@ -283,44 +342,22 @@ static void SFRespring(void) {
                                  fallback:@10]];
         [specs addObject:[self sliderRow:@"自定义收纳秒数" key:@"SFMinimizedIconAutoHideCustom"
                                 fallback:15 min:1 max:300 interval:1]];
+        [specs addObject:[self infoRow:@"ⓘ 关于缩小图标"
+                                  text:@"图标大小改完立即生效，已经缩小的图标也会跟着变。\n\n"
+                                       @"收纳时间到了以后，图标会自动从屏幕上消失，不再挡着别的 App；"
+                                       @"点右缘把手打开面板，被收起的 App 排在最上面一条，点一下即还原。\n\n"
+                                       @"「自定义」：先把上面拨到「自定义」，再用下面那行调秒数（1–300）。\n\n"
+                                       @"图标可以上下拖动，位置会被记住。"]];
 
-        [specs addObject:[self group:@"窗口行为"
-                              footer:@"键盘 / 相机走独立高层级窗口，小窗里才能正常打字和扫码。"]];
-        [specs addObject:[self switchRow:@"键盘 / 相机独立图层" key:@"SFEnableExternalLayerWindow" fallback:YES]];
-        [specs addObject:[self switchRow:@"小窗压过系统弹窗" key:@"SFHighWindowLevel" fallback:YES]];
-        [specs addObject:[self switchRow:@"关闭小窗时结束 App" key:@"SFKillAppOnClose" fallback:NO]];
-        [specs addObject:[self segmentRow:@"缩小时的图标位置" key:@"SFMinimizeTopRight"
-                                   values:@[@1, @0]
-                                   titles:@[@"右上角", @"左上角"]
-                                 fallback:@1]];
-        [specs addObject:[self segmentRow:@"最多同时小窗" key:@"SFMaxWindows"
-                                   values:@[@3, @4, @5]
-                                   titles:@[@"3 个", @"4 个", @"5 个"]
-                                 fallback:@5]];
-        [specs addObject:[self group:@"实验"
-                              footer:@"后台渲染：拦截系统的场景去激活，让小窗里的 App 真正出画面。默认关闭，开启后如果 SpringBoard 变得不稳定就先关掉它。"]];
-        [specs addObject:[self switchRow:@"后台渲染（场景保活）" key:@"SFEnableKeepAlive" fallback:NO]];
-
-        [specs addObject:[self group:@"手势与操作"
-                              footer:@"小窗上\n"
-                                     @"· 顶部细条轻点 → 切回该 App 原生全屏\n"
-                                     @"· 顶部细条拖动 → 移动小窗；右上角 × → 缩成图标\n"
-                                     @"· 卡片任意位置按下 → 立刻置顶\n"
-                                     @"· 底部往上划，超过卡片一半 → 关闭小窗（跟手，不用松手）\n"
-                                     @"· 右下角斜箭头拖动 → 等比例缩放（热区 64pt，箭头常显）\n"
-                                     @"· 双指长按 → 直接关闭\n\n"
-                                     @"缩小的图标\n"
-                                     @"· 上下拖动 → 挪开位置，避开别的 App 的关键按钮\n"
-                                     @"· 轻点 → 还原小窗；长按 → 直接关掉\n"
-                                     @"· 闲置到设定时间 → 自动收起，从把手面板顶部还原\n\n"
-                                     @"唤出\n"
-                                     @"· 点右缘把手 → 打开 App 面板；长按把手 → 进设置\n"
-                                     @"· 桌面多指双击 → 打开 App 面板\n"
-                                     @"· 桌面长按 App 图标 → 菜单里的「悬浮启动」"]];
-        [specs addObject:[self group:@"维护"
-                              footer:[NSString stringWithFormat:@"MuziSplit %@ · 改完立即生效，无需注销（换唤出方式建议注销一次）", kSFVersion]]];
+        // ---- 分组 5：维护 ----
+        [specs addObject:[self group:@"维护" footer:nil]];
+        [specs addObject:[self infoRow:@"ⓘ 关于 MuziSplit"
+                                  text:[NSString stringWithFormat:@"版本 %@\n\n"
+                                       @"设置写在同一份 plist，插件实时读取，改完立即生效；"
+                                       @"换唤出方式后如果没反应，注销一次 SpringBoard。\n\n"
+                                       @"日志（排查用）：/var/mobile/Library/Caches/SplitFloat.log", kSFVersion]]];
         [specs addObject:[self buttonRow:@"恢复默认值" detail:nil action:@selector(resetSettings)]];
-        [specs addObject:[self buttonRow:@"注销 SpringBoard" detail:@"改完唤起方式后建议注销一次" action:@selector(respringDevice)]];
+        [specs addObject:[self buttonRow:@"注销 SpringBoard" detail:nil action:@selector(respringDevice)]];
 
         _specifiers = specs;
     }

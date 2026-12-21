@@ -31,7 +31,6 @@ SplitFloat_FILES = Tweak.xm \
 	src/SFAppInfo.m \
 	src/SFAppListProvider.m \
 	src/SFAppPickerViewController.m \
-	src/SFKeyboardView.m \
 	src/SFSettingsViewController.m \
 	src/SFDiagnostics.m \
 	src/SFDiagnosticsViewController.m

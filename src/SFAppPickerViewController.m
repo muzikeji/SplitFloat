@@ -7,7 +7,6 @@
 #import "SFSceneRegistry.h"
 #import "SFWindowManager.h"
 #import "SFMinimizedIconWindow.h"
-#import "SFKeyboardView.h"
 
 static NSString *const SFAppCellIdentifier = @"SFAppCell";
 static char kSFHiddenBundleIDKey;
@@ -69,14 +68,13 @@ static char kSFHiddenBundleIDKey;
 
 #pragma mark - 选择器
 
-@interface SFAppPickerViewController () <UITableViewDataSource, UITableViewDelegate>
+@interface SFAppPickerViewController () <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate>
 @property (nonatomic, strong) UITableView *tableView;
-@property (nonatomic, strong) UIView *searchField;       // 自绘搜索框（不用系统键盘）
-@property (nonatomic, strong) UILabel *searchLabel;
-@property (nonatomic, strong) UIButton *searchClear;
-@property (nonatomic, strong) SFKeyboardView *keyboard;
-@property (nonatomic, strong) NSString *query;
+@property (nonatomic, strong) UITextField *searchField;   // 真输入框：系统键盘、系统候选、中文输入都走它
 @property (nonatomic, strong) UIVisualEffectView *bottomBar;
+@property (nonatomic, strong) UILabel *keyboardHint;
+@property (nonatomic) BOOL keyboardVisible;
+@property (nonatomic, strong) NSString *query;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) NSArray<SFAppInfo *> *allApps;
 @property (nonatomic, strong) NSArray<SFAppInfo *> *filteredApps;
@@ -201,108 +199,102 @@ static char kSFHiddenBundleIDKey;
     [[SFWindowManager sharedInstance] restoreWindowForBundleIdentifier:bundleIdentifier];
 }
 
-// 自绘搜索框：系统键盘在 SpringBoard 的高层窗口上根本不会弹（前台 scene 不是它），
-// 所以点了直接抬我们自己的键盘。
+// 真输入框：系统键盘、候选栏、中文输入、长按选词都由系统负责。
 - (void)buildSearchBar {
     CGFloat top = SFTopInset() + (self.hasHiddenStrip ? 126.0 : 48.0);
-    CGRect frame = CGRectMake(12, top, self.view.bounds.size.width - 24, 40);
+    CGFloat width = self.view.bounds.size.width - 24;
 
-    _searchField = [[UIView alloc] initWithFrame:frame];
+    _searchField = [[UITextField alloc] initWithFrame:CGRectMake(12, top, width, 40)];
     _searchField.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     _searchField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
     _searchField.layer.cornerRadius = 12.0;
     _searchField.layer.cornerCurve = kCACornerCurveContinuous;
-    _searchField.userInteractionEnabled = YES;
+    _searchField.textColor = [UIColor whiteColor];
+    _searchField.tintColor = [UIColor colorWithRed:0.2 green:0.6 blue:1.0 alpha:1.0];
+    _searchField.font = [UIFont systemFontOfSize:15.0];
+    _searchField.attributedPlaceholder =
+        [[NSAttributedString alloc] initWithString:@"搜索 App（名称或包名）"
+                                        attributes:@{NSForegroundColorAttributeName:
+                                                         [UIColor colorWithWhite:1.0 alpha:0.45]}];
+    _searchField.returnKeyType = UIReturnKeySearch;
+    _searchField.clearButtonMode = UITextFieldViewModeWhileEditing;
+    _searchField.autocorrectionType = UITextAutocorrectionTypeNo;
+    _searchField.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    _searchField.spellCheckingType = UITextSpellCheckingTypeNo;
+    _searchField.delegate = self;
+    _searchField.keyboardAppearance = UIKeyboardAppearanceDark;
+    [_searchField addTarget:self action:@selector(searchTextChanged:)
+           forControlEvents:UIControlEventEditingChanged];
     [self.view addSubview:_searchField];
 
+    UIView *pad = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 34, 40)];
     UIImageView *magnifier = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];
     magnifier.tintColor = [UIColor colorWithWhite:1.0 alpha:0.55];
-    magnifier.frame = CGRectMake(10, 11, 18, 18);
+    magnifier.frame = CGRectMake(12, 11, 18, 18);
     magnifier.contentMode = UIViewContentModeScaleAspectFit;
-    [_searchField addSubview:magnifier];
+    [pad addSubview:magnifier];
+    _searchField.leftView = pad;
+    _searchField.leftViewMode = UITextFieldViewModeAlways;
 
-    _searchLabel = [[UILabel alloc] initWithFrame:CGRectMake(34, 0, frame.size.width - 34 - 40, 40)];
-    _searchLabel.text = @"搜索 App（名称或包名）";
-    _searchLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.5];
-    _searchLabel.font = [UIFont systemFontOfSize:15.0];
-    _searchLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [_searchField addSubview:_searchLabel];
+    _keyboardHint = [[UILabel alloc] initWithFrame:CGRectMake(16, top + 44, width - 8, 32)];
+    _keyboardHint.text = @"当前 App 占着系统键盘，点一下输入框或先回桌面再搜；也可以直接滚动列表";
+    _keyboardHint.textColor = [UIColor colorWithWhite:1.0 alpha:0.5];
+    _keyboardHint.font = [UIFont systemFontOfSize:11.5];
+    _keyboardHint.numberOfLines = 2;
+    _keyboardHint.hidden = YES;
+    [self.view addSubview:_keyboardHint];
 
-    _searchClear = [UIButton buttonWithType:UIButtonTypeSystem];
-    _searchClear.frame = CGRectMake(frame.size.width - 34, 6, 28, 28);
-    [_searchClear setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];
-    _searchClear.tintColor = [UIColor colorWithWhite:1.0 alpha:0.45];
-    _searchClear.hidden = YES;
-    _searchClear.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-    [_searchClear addTarget:self action:@selector(handleClearQuery) forControlEvents:UIControlEventTouchUpInside];
-    [_searchField addSubview:_searchClear];
-
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleSearchFieldTap)];
-    [_searchField addGestureRecognizer:tap];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(handleKeyboardWillShow:)
+                                                 name:UIKeyboardWillShowNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(handleKeyboardWillHide:)
+                                                 name:UIKeyboardWillHideNotification
+                                               object:nil];
 }
 
-- (void)handleSearchFieldTap {
-    [self showKeyboard];
+- (void)searchTextChanged:(UITextField *)field {
+    self.query = field.text ?: @"";
+    [self applyQuery:self.query];
 }
 
-- (void)handleClearQuery {
-    self.query = @"";
-    [self refreshQueryUI];
-    [self applyQuery:@""];
+- (BOOL)textFieldShouldReturn:(UITextField *)textField {
+    [textField resignFirstResponder];
+    return YES;
 }
 
-- (void)showKeyboard {
-    if (!self.keyboard) {
-        CGFloat height = [SFKeyboardView preferredHeight];
-        self.keyboard = [[SFKeyboardView alloc] initWithFrame:CGRectMake(0,
-                                                                        self.view.bounds.size.height,
-                                                                        self.view.bounds.size.width,
-                                                                        height)];
-        self.keyboard.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
-        __weak typeof(self) weakSelf = self;
-        self.keyboard.onTextChanged = ^(NSString *text) {
-            __strong typeof(weakSelf) self = weakSelf;
-            if (!self) return;
-            self.query = text;
-            [self refreshQueryUI];
-            [self applyQuery:text];
-        };
-        self.keyboard.onDone = ^{
-            __strong typeof(weakSelf) self = weakSelf;
-            if (!self) return;
-            [self hideKeyboard];
-        };
-        [self.view addSubview:self.keyboard];
-    }
+- (void)textFieldDidBeginEditing:(UITextField *)textField {
+    // 系统键盘只服务前台 scene：App 在前台时这里会一直等不到键盘，
+    // 与其让用户以为卡死，不如把原因和替代方式直接写出来。
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        self.keyboardHint.hidden = self.keyboardVisible;
+    });
+}
 
-    self.keyboard.text = self.query ?: @"";
+- (void)handleKeyboardWillShow:(NSNotification *)note {
+    self.keyboardVisible = YES;
+    self.keyboardHint.hidden = YES;
     self.bottomBar.hidden = YES;
-    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeNone;
 
-    CGFloat height = self.keyboard.bounds.size.height;
-    [UIView animateWithDuration:0.24 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        self.keyboard.frame = CGRectMake(0, self.view.bounds.size.height - height,
-                                         self.view.bounds.size.width, height);
-        self.searchField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.18];
-    } completion:nil];
+    CGRect keyboard = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    UIEdgeInsets inset = self.tableView.contentInset;
+    inset.bottom = keyboard.size.height + 16.0;
+    self.tableView.contentInset = inset;
+    self.tableView.scrollIndicatorInsets = inset;
 }
 
-- (void)hideKeyboard {
-    if (!self.keyboard) return;
+- (void)handleKeyboardWillHide:(NSNotification *)note {
+    self.keyboardVisible = NO;
     self.bottomBar.hidden = NO;
-    CGFloat height = self.keyboard.bounds.size.height;
-    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
-        self.keyboard.frame = CGRectMake(0, self.view.bounds.size.height,
-                                         self.view.bounds.size.width, height);
-        self.searchField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
-    } completion:nil];
-}
-
-- (void)refreshQueryUI {
-    BOOL empty = (self.query.length == 0);
-    self.searchLabel.text = empty ? @"搜索 App（名称或包名）" : self.query;
-    self.searchLabel.textColor = empty ? [UIColor colorWithWhite:1.0 alpha:0.5] : [UIColor whiteColor];
-    self.searchClear.hidden = empty;
+    UIEdgeInsets inset = self.tableView.contentInset;
+    inset.bottom = 78.0;
+    self.tableView.contentInset = inset;
+    self.tableView.scrollIndicatorInsets = inset;
 }
 
 - (void)applyQuery:(NSString *)searchText {
@@ -381,7 +373,7 @@ static char kSFHiddenBundleIDKey;
 }
 
 - (void)handleClose {
-    [self hideKeyboard];
+    [self.searchField resignFirstResponder];
     if (self.onDismiss) self.onDismiss();
 }
 
@@ -424,12 +416,16 @@ static char kSFHiddenBundleIDKey;
 
 // 手指按到某一行就先预热那个 App，抬起手才算点中 —— 又是一段白赚的启动时间
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [self hideKeyboard];
+    [self.searchField resignFirstResponder];
     if (indexPath.row >= (NSInteger)self.filteredApps.count) return;
     SFAppInfo *info = self.filteredApps[indexPath.row];
     [SFAppListProvider rememberBundleIdentifier:info.bundleIdentifier];
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (self.onSelect) self.onSelect(info);
+}
+
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
+    [self.searchField resignFirstResponder];
 }
 
 - (void)tableView:(UITableView *)tableView didHighlightRowAtIndexPath:(NSIndexPath *)indexPath {

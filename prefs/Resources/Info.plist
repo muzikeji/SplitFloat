@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>
-	<string>SplitFloat</string>
+	<string>MuziSplit</string>
 	<key>CFBundleExecutable</key>
 	<string>SplitFloatPrefs</string>
 	<key>CFBundleIdentifier</key>
@@ -13,13 +13,13 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>SplitFloat</string>
+	<string>MuziSplit</string>
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.0.0</string>
+	<string>3.5.0</string>
 	<key>CFBundleVersion</key>
-	<string>3.0.0</string>
+	<string>3.5.0</string>
 	<key>NSPrincipalClass</key>
 	<string>SFRootListController</string>
 </dict>

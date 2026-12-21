@@ -452,7 +452,9 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     window.windowLevel = SFWindowLevelPicker;
     window.backgroundColor = [UIColor clearColor];
     window.rootViewController = picker;
-    window.hidden = NO;
+    // makeKeyAndVisible 不能省：系统键盘只认当前 key window 所在的 scene，
+    // 不 makeKey 的话输入框永远等不到键盘。
+    [window makeKeyAndVisible];
     window.alpha = 0.0;
 
     __weak typeof(self) weakSelf = self;
