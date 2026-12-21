@@ -4,6 +4,7 @@
 #import "SFMinimizedIconWindow.h"
 #import "SFEdgeHandleWindow.h"
 #import "SFAppPickerViewController.h"
+#import "SFAppListProvider.h"
 #import "SFSettingsViewController.h"
 #import "SFDiagnosticsViewController.h"
 #import "SFDiagnostics.h"
@@ -35,6 +36,7 @@
 - (void)installSummonGestureOnView:(UIView *)view;
 - (void)rebuildSummonGestures;
 - (void)ensureUsableEntryPoint;
+- (void)bringWindowToFront:(SFFloatingWindow *)window;
 - (UIWindowLevel)stackBaseLevel;
 @end
 
@@ -312,6 +314,13 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         return;
     }
 
+    // 选择器一出来就先把最近用过的两个 App 预热掉（后台队列，不会卡住选择器弹出）
+    NSArray<NSString *> *recents = [SFAppListProvider recentBundleIdentifiers];
+    NSUInteger warmCount = MIN(recents.count, 2);
+    for (NSUInteger index = 0; index < warmCount; index++) {
+        [SFSceneRegistry prewarmBundleIdentifier:recents[index]];
+    }
+
     SFAppPickerViewController *picker = [[SFAppPickerViewController alloc] init];
 
     UIWindow *window = [[UIWindow alloc] initWithWindowScene:SFActiveWindowScene()];
@@ -520,13 +529,19 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         NSString *identifier = opening.appInfo.bundleIdentifier;
-        // 放大提速：先让 App 直接切到原生全屏（它本来就在跑，是「恢复」不是冷启动），
-        // 系统开始切场之后再收小窗。顺序反过来会把画面拆两遍，明显更慢。
-        [SFSceneRegistry openNatively:identifier];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            [self closeFloatingWindowForBundleIdentifier:identifier];
+        // 放大提速：先收小窗（presenter 立刻释放，系统不用为同一个场景做两次呈现），
+        // 拉起放后台（同步 XPC），App 自己的放大动画马上接上，不再有 0.45s 的空等。
+        SFFileLog(@"放大 %@：立即收小窗 + 后台切原生全屏", identifier);
+        [self closeFloatingWindowForBundleIdentifier:identifier];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            [SFSceneRegistry openNatively:identifier];
         });
+    };
+
+    window.onRequestRaise = ^(SFFloatingWindow *touched) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        [self bringWindowToFront:touched];
     };
 
     window.onMinimize = ^(SFFloatingWindow *minimizing) {
@@ -641,6 +656,24 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 - (UIWindowLevel)stackBaseLevel {
     BOOL high = [SFPreferences boolForKey:@"SFHighWindowLevel" fallback:YES];
     return high ? SFWindowLevelBase : (UIWindowLevel)1000000.0;
+}
+
+// 点谁谁到最上层：把它的顺序挪到最后，再统一按顺序发层级。
+// 这样 z 序和 openOrder 始终一致，不会出现「点了一下又沉下去」。
+- (void)bringWindowToFront:(SFFloatingWindow *)window {
+    if (!window) return;
+    NSString *bundleIdentifier = window.appInfo.bundleIdentifier;
+    if (bundleIdentifier.length == 0) return;
+
+    // 已经是最上层就什么都不做（每根手指按下都会走这里，不能反复改层级）
+    if ([self.openOrder.lastObject isEqualToString:bundleIdentifier]) return;
+
+    [self.openOrder removeObject:bundleIdentifier];
+    [self.openOrder addObject:bundleIdentifier];
+    [self restack];
+
+    // 缩小图标也要跟着换个槽位，视觉顺序才和 z 序一致
+    [self layoutMinimizedIcons];
 }
 
 - (void)restack {

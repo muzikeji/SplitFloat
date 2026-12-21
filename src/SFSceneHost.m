@@ -80,7 +80,10 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
         // 挂起态拉起：App 在后台起来，不抢你的前台界面，画面直接进小窗
         SFLog(@"%@ 未运行，挂起态拉起（不进前台）", self.bundleIdentifier);
         self.launchedByUs = YES;
-        [SFSceneRegistry launchInBackground:self.bundleIdentifier];
+        // 拉起是同步 XPC，丢到后台：小窗的动画/加载页立刻就能画出来，不会先卡一下
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            [SFSceneRegistry launchInBackground:self.bundleIdentifier];
+        });
     }
 
     [self lookupAttempt:0 completion:completion];

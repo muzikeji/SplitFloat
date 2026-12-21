@@ -2,7 +2,7 @@
 //  SFFloatingWindow.h
 //  小窗本体：一张圆角卡片，里面直接放目标 App 的实时画面。
 //  没有标题栏按钮：顶部细条拖动移动 / 轻点放大到原生全屏 / 右上角轻点缩成图标 /
-//  双指长按关闭；右下角拖动改大小。
+//  底部上划关闭（双指长按同样能关）；右下角拖动等比例缩放，点卡片任意位置置顶。
 //
 
 #import <UIKit/UIKit.h>
@@ -16,6 +16,8 @@
 @property (nonatomic, copy) void (^onOpenNative)(SFFloatingWindow *window);
 /// 缩成角落小图标
 @property (nonatomic, copy) void (^onMinimize)(SFFloatingWindow *window);
+/// 用户点了这张卡（想把它提到最上层），由 manager 统一重排 z 序
+@property (nonatomic, copy) void (^onRequestRaise)(SFFloatingWindow *window);
 @property (nonatomic) CGFloat levelOffset;   // 由 manager 分配，保证新开的小窗压住旧的
 
 - (instancetype)initWithAppInfo:(SFAppInfo *)appInfo;

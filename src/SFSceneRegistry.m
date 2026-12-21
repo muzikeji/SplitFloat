@@ -48,6 +48,10 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
     return dict;
 }
 
+@interface SFSceneRegistry ()
++ (void)acquireProcessAssertionNow:(NSString *)bundleIdentifier retries:(NSInteger)retries;
+@end
+
 @implementation SFSceneRegistry
 
 #pragma mark - 找 sceneManager
@@ -303,9 +307,12 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
     if (last && (now - last.doubleValue) < 6.0) return NO;
     recent[bundleIdentifier] = @(now);
 
-    BOOL ok = [self launchInBackground:bundleIdentifier];
+    // 关键：拉起是同步 XPC，必须后台执行，否则菜单会「卡半天才弹出来」
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [self launchInBackground:bundleIdentifier];
+    });
     [self acquireProcessAssertionForBundleIdentifier:bundleIdentifier];
-    SFLog(@"预热 %@ -> %d（菜单弹出就先在后台拉起）", bundleIdentifier, ok);
+    SFLog(@"预热 %@（菜单弹出就先在后台拉起）", bundleIdentifier);
 
     // 只是预热，用户没点的话 30 秒后把断言放掉，别白占资源
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30.0 * NSEC_PER_SEC)),
@@ -313,7 +320,7 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
         if ([SFManagedIDs() containsObject:bundleIdentifier]) return;
         [self releaseProcessAssertionForBundleIdentifier:bundleIdentifier];
     });
-    return ok;
+    return YES;
 }
 
 #pragma mark - 保活管理
@@ -571,10 +578,36 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
 
 #pragma mark - 进程断言
 
+static dispatch_queue_t SFAssertionQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.muzikeji.splitfloat.assertion", DISPATCH_QUEUE_SERIAL);
+    });
+    return queue;
+}
+
+// 对外接口一律丢后台：acquireWithError: 是同步 XPC，放主线程会把 SpringBoard 卡住
+// （表现就是菜单弹不出来、小窗点了半天才动）
 + (void)acquireProcessAssertionForBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return;
+    dispatch_async(SFAssertionQueue(), ^{
+        [self acquireProcessAssertionNow:bundleIdentifier retries:3];
+    });
+}
+
++ (void)acquireProcessAssertionNow:(NSString *)bundleIdentifier retries:(NSInteger)retries {
     int pid = [self pidForBundleIdentifier:bundleIdentifier];
     if (pid <= 0) {
-        SFLog(@"%@ 没有 pid，跳过断言", bundleIdentifier);
+        // 刚拉起的 App 还没 pid，等 0.25s 再试（以前在主线程每 3 轮试一次，很卡）
+        if (retries > 0) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                           SFAssertionQueue(), ^{
+                [self acquireProcessAssertionNow:bundleIdentifier retries:retries - 1];
+            });
+        } else {
+            SFLog(@"%@ 没有 pid，跳过断言", bundleIdentifier);
+        }
         return;
     }
     if (SFAssertions()[bundleIdentifier]) return;
@@ -604,7 +637,7 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
                                                                @selector(acquireWithError:),
                                                                &error);
         if (ok) {
-            SFAssertions()[bundleIdentifier] = assertion;
+            @synchronized(SFAssertions()) { SFAssertions()[bundleIdentifier] = assertion; }
             SFLog(@"%@ pid=%d 已拿到进程断言", bundleIdentifier, pid);
         } else {
             SFLog(@"%@ 进程断言失败: %@", bundleIdentifier, error);
@@ -618,7 +651,8 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
 }
 
 + (void)releaseProcessAssertionForBundleIdentifier:(NSString *)bundleIdentifier {
-    id assertion = SFAssertions()[bundleIdentifier];
+    id assertion = nil;
+    @synchronized(SFAssertions()) { assertion = SFAssertions()[bundleIdentifier]; }
     if (!assertion) return;
     @try {
         if ([assertion respondsToSelector:@selector(invalidate)]) {
@@ -627,7 +661,7 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
     } @catch (NSException *e) {
         SFLog(@"释放断言异常: %@", e.reason);
     }
-    [SFAssertions() removeObjectForKey:bundleIdentifier];
+    @synchronized(SFAssertions()) { [SFAssertions() removeObjectForKey:bundleIdentifier]; }
 }
 
 #pragma mark - 回桌面

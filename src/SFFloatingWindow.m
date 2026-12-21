@@ -8,8 +8,9 @@
 
 static const CGFloat SFStripHeight = 30.0;
 static const CGFloat SFMinimizeHitSize = 44.0;
-static const CGFloat SFCornerHitSize = 48.0;
-static const CGFloat SFSwipeUpStripHeight = 26.0;
+static const CGFloat SFCornerHitSize = 64.0;      // 右下角改大小的热区（以前 48，太难点到）
+static const CGFloat SFSwipeUpStripHeight = 44.0; // 底部上划的可视提示高度
+static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势的高度（从卡片底边往上）
 
 @interface SFFloatingWindow () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong, readwrite) SFAppInfo *appInfo;
@@ -30,6 +31,8 @@ static const CGFloat SFSwipeUpStripHeight = 26.0;
 @property (nonatomic, strong) UILabel *hintLabel;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 
+@property (nonatomic, strong) UIPanGestureRecognizer *swipeUpPan;
+@property (nonatomic, strong) UIImageView *loadingIcon;
 @property (nonatomic) CGRect panStartFrame;
 @property (nonatomic) CGPoint panStartPoint;
 @property (nonatomic) BOOL started;
@@ -123,10 +126,19 @@ static const CGFloat SFSwipeUpStripHeight = 26.0;
     _minimizeHit.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     [_topStrip addSubview:_minimizeHit];
 
+    _loadingIcon = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 46, 46)];
+    _loadingIcon.contentMode = UIViewContentModeScaleAspectFit;
+    _loadingIcon.image = self.appInfo.icon ?: [SFAppInfo iconForBundleIdentifier:self.appInfo.bundleIdentifier];
+    _loadingIcon.layer.cornerRadius = 46.0 * 0.225;
+    _loadingIcon.layer.cornerCurve = kCACornerCurveContinuous;
+    _loadingIcon.layer.masksToBounds = YES;
+
     _loadingView = [[UIView alloc] initWithFrame:_sceneContainer.bounds];
     _loadingView.backgroundColor = [UIColor clearColor];
     _loadingView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [_sceneContainer addSubview:_loadingView];
+
+    [_loadingView addSubview:_loadingIcon];
 
     _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     _spinner.color = [UIColor colorWithWhite:0.9 alpha:1.0];
@@ -153,6 +165,7 @@ static const CGFloat SFSwipeUpStripHeight = 26.0;
     _swipeUpStrip = [[UIView alloc] initWithFrame:CGRectMake(0, self.bounds.size.height - SFSwipeUpStripHeight,
                                                             self.bounds.size.width, SFSwipeUpStripHeight)];
     _swipeUpStrip.backgroundColor = [UIColor clearColor];
+    _swipeUpStrip.userInteractionEnabled = NO;   // 只是视觉提示，触摸照常给 App
     _swipeUpStrip.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
     [_cardView addSubview:_swipeUpStrip];
 
@@ -166,10 +179,10 @@ static const CGFloat SFSwipeUpStripHeight = 26.0;
     [_cardView bringSubviewToFront:_cornerHandle];
 
     _cornerGlyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrow.down.right"]];
-    _cornerGlyph.tintColor = [UIColor colorWithWhite:1.0 alpha:0.45];
-    _cornerGlyph.contentMode = UIViewContentModeBottomRight;
-    _cornerGlyph.frame = CGRectMake(10, 10, 22, 22);
-    _cornerGlyph.alpha = 0.0;
+    _cornerGlyph.tintColor = [UIColor colorWithWhite:1.0 alpha:0.5];
+    _cornerGlyph.contentMode = UIViewContentModeScaleAspectFit;
+    _cornerGlyph.frame = CGRectMake(SFCornerHitSize - 26.0, SFCornerHitSize - 26.0, 18.0, 18.0);
+    _cornerGlyph.alpha = 0.28;   // 常显：不然用户根本找不到缩放的位置
     [_cornerHandle addSubview:_cornerGlyph];
 }
 
@@ -187,11 +200,13 @@ static const CGFloat SFSwipeUpStripHeight = 26.0;
     _cornerHandle.frame = CGRectMake(width - SFCornerHitSize, height - SFCornerHitSize,
                                      SFCornerHitSize, SFCornerHitSize);
     _swipeUpStrip.frame = CGRectMake(0, height - SFSwipeUpStripHeight, width, SFSwipeUpStripHeight);
-    _swipeUpGlyph.center = CGPointMake(width / 2.0, SFSwipeUpStripHeight - 7.0);
-    _hintLabel.frame = CGRectMake(18, CGRectGetMidY(_loadingView.bounds) - 42,
+    _swipeUpGlyph.center = CGPointMake(width / 2.0, SFSwipeUpStripHeight - 6.0);
+    _hintLabel.frame = CGRectMake(18, CGRectGetMidY(_loadingView.bounds) - 20,
                                   _loadingView.bounds.size.width - 36, 110);
+    _loadingIcon.center = CGPointMake(_loadingView.bounds.size.width / 2.0,
+                                      CGRectGetMidY(_loadingView.bounds) - 84);
     _spinner.center = CGPointMake(_loadingView.bounds.size.width / 2.0,
-                                  CGRectGetMidY(_loadingView.bounds) - 68);
+                                  CGRectGetMidY(_loadingView.bounds) - 44);
 
     CALayer *shade = _topStrip.layer.sublayers.firstObject;
     if ([shade isKindOfClass:[CAGradientLayer class]]) {
@@ -276,13 +291,15 @@ static const CGFloat SFSwipeUpStripHeight = 26.0;
                                                                                action:@selector(handleResizePan:)];
     [_cornerHandle addGestureRecognizer:resizePan];
 
-    // 底部上划关闭（手指从卡片最底下往上划，卡片跟着走，松手过半就关）
+    // 底部上划关闭：手势挂在整张卡片上（祖先视图），命中的是 App 画面也照样能识别，
+    // 但 cancelsTouchesInView = NO，所以 App 底部的输入框/按钮点击不受影响。
     UIPanGestureRecognizer *swipeUpPan = [[UIPanGestureRecognizer alloc] initWithTarget:self
                                                                                  action:@selector(handleSwipeUpPan:)];
     swipeUpPan.cancelsTouchesInView = NO;
     swipeUpPan.delaysTouchesBegan = NO;
-    // 和右上角缩小的拖动互不抢：它们是不同视图
-    [_swipeUpStrip addGestureRecognizer:swipeUpPan];
+    swipeUpPan.delegate = self;
+    [_cardView addGestureRecognizer:swipeUpPan];
+    self.swipeUpPan = swipeUpPan;
 
     UILongPressGestureRecognizer *twoFingerClose =
         [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleTwoFingerClose:)];
@@ -294,13 +311,6 @@ static const CGFloat SFSwipeUpStripHeight = 26.0;
                                                                               action:@selector(handleRetryTap:)];
     [_hintLabel addGestureRecognizer:retryTap];
 
-    // 被压在下面的小窗，点它任意位置就提到最上层（不影响把点击继续传给 App）
-    UITapGestureRecognizer *raiseTap = [[UITapGestureRecognizer alloc] initWithTarget:self
-                                                                              action:@selector(handleRaiseTap:)];
-    raiseTap.cancelsTouchesInView = NO;
-    raiseTap.delaysTouchesBegan = NO;
-    raiseTap.delegate = self;
-    [_cardView addGestureRecognizer:raiseTap];
 }
 
 - (CGPoint)locationInReferenceSpace:(UIGestureRecognizer *)gesture {
@@ -363,7 +373,7 @@ static const CGFloat SFSwipeUpStripHeight = 26.0;
             self.panStartFrame = self.frame;
             self.panStartPoint = point;
             [self bringToFront];
-            [UIView animateWithDuration:0.15 animations:^{ self.cornerGlyph.alpha = 0.9; }];
+            [UIView animateWithDuration:0.12 animations:^{ self.cornerGlyph.alpha = 1.0; }];
             break;
         }
 
@@ -397,7 +407,7 @@ static const CGFloat SFSwipeUpStripHeight = 26.0;
 
         case UIGestureRecognizerStateEnded:
         case UIGestureRecognizerStateCancelled: {
-            [UIView animateWithDuration:0.25 animations:^{ self.cornerGlyph.alpha = 0.0; }];
+            [UIView animateWithDuration:0.25 animations:^{ self.cornerGlyph.alpha = 0.28; }];
             break;
         }
 
@@ -490,13 +500,38 @@ static const CGFloat SFSwipeUpStripHeight = 26.0;
     }
 }
 
-- (void)handleRaiseTap:(UITapGestureRecognizer *)gesture {
-    [self bringToFront];
+// 任何一根手指在这张卡上按下 → 这张卡立刻到最上层。
+// 放在 sendEvent: 里、且在 super 之前做，触摸还没分发就开始重排，不会打断 App 的手势。
+- (void)sendEvent:(UIEvent *)event {
+    if (event.type == UIEventTypeTouches) {
+        for (UITouch *touch in event.allTouches) {
+            if (touch.phase == UITouchPhaseBegan) {
+                if (self.onRequestRaise) self.onRequestRaise(self);
+                break;
+            }
+        }
+    }
+    [super sendEvent:event];
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
 shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    // 置顶手势不能影响 App 自己的点击（滚动、输入框、按钮都要照常）
+    return YES;
+}
+
+// 上划关闭只在「卡片底部一条」且「明确往上划」时才开始，别抢 App 的滚动和右下角缩放
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (gestureRecognizer != self.swipeUpPan) return YES;
+    if (!self.swipeUpPan) return NO;
+
+    CGPoint point = [self.swipeUpPan locationInView:_cardView];
+    CGFloat height = _cardView.bounds.size.height;
+    if (point.y < height - SFSwipeUpZone) return NO;
+    if (CGRectContainsPoint(_cornerHandle.frame, point)) return NO;
+
+    CGPoint translation = [self.swipeUpPan translationInView:_cardView];
+    if (translation.y > -8.0) return NO;
+    if (fabs(translation.y) < fabs(translation.x) * 1.2) return NO;
     return YES;
 }
 
