@@ -17,6 +17,13 @@
 - (void)updateSettings:(id)settings withTransitionContext:(id)context completion:(id)completion;
 @end
 
+@interface SBApplication : NSObject
+@property (nonatomic, copy, readonly) NSString *bundleIdentifier;
+@end
+
+@interface FBSceneLayerManager : NSObject
+@end
+
 @interface UIMutableApplicationSceneSettings : NSObject
 - (void)setDeactivationReasons:(unsigned long long)reasons;
 @end
@@ -204,19 +211,40 @@ static NSString *SFBundleIdentifierForIconView(SBIconView *iconView) {
 
 %end
 
+// 允许被托管的 App 具备多窗口能力：系统才会把它的场景交给 SpringBoard 宿主渲染
+%hook SBApplication
+
+- (BOOL)isMedusaCapable {
+    if ([SFSceneRegistry shouldKeepSceneForegroundForBundleIdentifier:self.bundleIdentifier]) return YES;
+    return %orig;
+}
+
+%end
+
+// 图层被系统重建时立刻同步到小窗，避免「图层 0 个」后一直空着
+%hook FBSceneLayerManager
+
+- (void)_setLayers:(id)layers {
+    %orig;
+    if ([SFSceneRegistry managedBundleIdentifiers].count > 0) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"SFSceneLayersChanged" object:nil];
+    }
+}
+
+%end
+
 %end
 
 %ctor {
     @autoreleasepool {
         SFWriteHeartbeat();
         %init(SFMainGroup);
-        if ([SFPreferences boolForKey:@"SFEnableKeepAlive" fallback:NO]) {
-            %init(SFKeepAliveGroup);
-            SFFileLog(@"已安装场景保活 hook");
-        } else {
-            SFFileLog(@"未安装场景保活 hook（开关关闭）");
-        }
-        SFLog(@"SplitFloat 2.6.1 注入 SpringBoard");
+        // 保活 hook 必须装上：它只对被登记进 SFSceneRegistry 的 App 生效，
+        // 平时完全不干预系统；不装的话小窗里的 App 一退后台图层就被拆，永远是黑屏。
+        %init(SFKeepAliveGroup);
+        [SFSceneRegistry markHooksInstalled];
+        SFFileLog(@"已安装场景保活 hook（仅对已登记 App 生效）");
+        SFLog(@"SplitFloat 2.7.0 注入 SpringBoard");
 
         // 兜底：即使 applicationDidFinishLaunching 的 hook 没命中，也自己起一次
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),

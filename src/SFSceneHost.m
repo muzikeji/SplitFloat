@@ -36,6 +36,10 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
     self = [super init];
     if (self) {
         _bundleIdentifier = [bundleIdentifier copy];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(handleLayersChanged:)
+                                                     name:@"SFSceneLayersChanged"
+                                                   object:nil];
     }
     return self;
 }
@@ -85,10 +89,20 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
     }
 
     // 已在跑的：8 × 0.15s ≈ 1.2s；刚拉起的：30 × 0.2s ≈ 6s（冷启动要等它起来）
-    NSUInteger limit = self.launchedToForeground ? 30 : (self.launchedByUs ? 12 : 8);
+    NSUInteger limit = self.launchedToForeground ? 30 : (self.launchedByUs ? 24 : 8);
     double interval = self.launchedByUs ? 0.2 : 0.15;
+
+    // 挂起态拉起的 App 需要断言把它真正唤醒，pid 一出现就抢一次
+    if (self.launchedByUs && !self.launchedToForeground) {
+        if (attempt % 3 == 0) {
+            [SFSceneRegistry acquireProcessAssertionForBundleIdentifier:self.bundleIdentifier];
+        }
+        id existing = [SFSceneRegistry sceneForBundleIdentifier:self.bundleIdentifier];
+        if (existing) [SFSceneRegistry setScene:existing foreground:YES];
+    }
+
     // 挂起态拉起拿不到场景，就退回前台拉一次（会短暂切到 App）
-    if (self.launchedByUs && !self.launchedToForeground && attempt >= 12) {
+    if (self.launchedByUs && !self.launchedToForeground && attempt >= 24) {
         SFLog(@"%@ 挂起态拉不出场景，改为前台启动", self.bundleIdentifier);
         self.launchedToForeground = YES;
         [SFSceneRegistry launchInForeground:self.bundleIdentifier];
@@ -202,6 +216,14 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
     [self rebuildLayers];
 }
 
+- (void)handleLayersChanged:(NSNotification *)note {
+    if (!self.started) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [self rebuildLayersIfNeeded];
+    });
+}
+
 - (NSUInteger)currentLayerCount {
     return [SFSceneRegistry layersForScene:self.scene].count;
 }
@@ -261,6 +283,7 @@ static BOOL SFIsExternalLayerHostView(UIView *view) {
 
 - (void)stop {
     self.started = NO;
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"SFSceneLayersChanged" object:nil];
 
     [SFSceneRegistry endManagingBundleIdentifier:self.bundleIdentifier];
     [[SFExternalLayerWindow sharedInstance] removeAllForOwner:self.bundleIdentifier];

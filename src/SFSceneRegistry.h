@@ -35,6 +35,7 @@
 + (void)endManagingBundleIdentifier:(NSString *)bundleIdentifier;
 + (NSArray<NSString *> *)managedBundleIdentifiers;
 + (BOOL)shouldKeepSceneForeground:(id)scene;
++ (BOOL)shouldKeepSceneForegroundForBundleIdentifier:(NSString *)bundleIdentifier;
 + (BOOL)shouldBlockDeactivationForSettings:(id)settings;
 + (NSString *)identifierForScene:(id)scene;
 

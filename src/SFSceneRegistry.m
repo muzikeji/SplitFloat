@@ -310,6 +310,11 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
     return NO;
 }
 
++ (BOOL)shouldKeepSceneForegroundForBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return NO;
+    return [SFManagedIDs() containsObject:bundleIdentifier];
+}
+
 + (BOOL)shouldBlockDeactivationForSettings:(id)settings {
     if (SFManagedIDs().count == 0) return NO;
 
