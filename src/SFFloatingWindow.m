@@ -261,11 +261,12 @@ static const CGFloat SFCornerHitSize = 48.0;
     CGPoint point = [self locationInReferenceSpace:gesture];
 
     switch (gesture.state) {
-        case UIGestureRecognizerStateBegan:
+        case UIGestureRecognizerStateBegan: {
             self.panStartFrame = self.frame;
             self.panStartPoint = point;
             [self bringToFront];
             break;
+        }
 
         case UIGestureRecognizerStateChanged: {
             CGSize screen = SFScreenBounds().size;
@@ -279,9 +280,10 @@ static const CGFloat SFCornerHitSize = 48.0;
         }
 
         case UIGestureRecognizerStateEnded:
-        case UIGestureRecognizerStateCancelled:
+        case UIGestureRecognizerStateCancelled: {
             [self snapToEdge];
             break;
+        }
 
         default:
             break;
@@ -305,12 +307,13 @@ static const CGFloat SFCornerHitSize = 48.0;
     CGPoint point = [self locationInReferenceSpace:gesture];
 
     switch (gesture.state) {
-        case UIGestureRecognizerStateBegan:
+        case UIGestureRecognizerStateBegan: {
             self.panStartFrame = self.frame;
             self.panStartPoint = point;
             [self bringToFront];
             [UIView animateWithDuration:0.15 animations:^{ self.cornerGlyph.alpha = 0.9; }];
             break;
+        }
 
         case UIGestureRecognizerStateChanged: {
             CGSize screen = SFScreenBounds().size;
@@ -325,9 +328,10 @@ static const CGFloat SFCornerHitSize = 48.0;
         }
 
         case UIGestureRecognizerStateEnded:
-        case UIGestureRecognizerStateCancelled:
+        case UIGestureRecognizerStateCancelled: {
             [UIView animateWithDuration:0.25 animations:^{ self.cornerGlyph.alpha = 0.0; }];
             break;
+        }
 
         default:
             break;
