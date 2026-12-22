@@ -225,5 +225,3 @@ static void SFInstallCameraObservers(void) {
 
     %init(SFAppGroup);
 }
-
-[End of file.]
