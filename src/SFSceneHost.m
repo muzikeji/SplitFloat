@@ -288,14 +288,19 @@ static BOOL SFViewTreeContainsCamera(UIView *view, NSInteger depth) {
             SFFileLog(@"%@ presenter: 没有 createPresenterWithIdentifier:priority:", self.bundleIdentifier);
             return nil;
         }
-        id presenter = ((id (*)(id, SEL, id, NSUInteger))objc_msgSend)(pm, createSel, @"SplitFloat", 0);
+        // 标识符必须唯一：以前所有小窗共用一个 "SplitFloat"，第二个窗口、以及关掉再开
+        // 同一个 App 都会撞成「already in use」，presenter 建不出来，只能退回图层通道。
+        static NSUInteger presenterSeq = 0;
+        NSString *presenterID = [NSString stringWithFormat:@"MuziSplit-%@-%lu",
+                                 self.bundleIdentifier, (unsigned long)(++presenterSeq)];
+        id presenter = ((id (*)(id, SEL, id, NSUInteger))objc_msgSend)(pm, createSel, presenterID, 0);
         SFFileLog(@"%@ presenter 创建结果: %@", self.bundleIdentifier,
                   presenter ? NSStringFromClass([presenter class]) : @"(nil)");
         if (!presenter) return nil;
 
         if ([presenter respondsToSelector:@selector(activate)]) {
-            BOOL ok = ((BOOL (*)(id, SEL))objc_msgSend)(presenter, @selector(activate));
-            SFFileLog(@"%@ presenter activate -> %d", self.bundleIdentifier, ok);
+            ((void (*)(id, SEL))objc_msgSend)(presenter, @selector(activate));
+            SFFileLog(@"%@ presenter 已激活", self.bundleIdentifier);
         }
         if (![presenter respondsToSelector:@selector(presentationView)]) {
             SFFileLog(@"%@ presenter 没有 presentationView", self.bundleIdentifier);
@@ -328,6 +333,10 @@ static BOOL SFViewTreeContainsCamera(UIView *view, NSInteger depth) {
     @try {
         if (self.presenter && [self.presenter respondsToSelector:@selector(deactivate)]) {
             ((void (*)(id, SEL))objc_msgSend)(self.presenter, @selector(deactivate));
+        }
+        // 标识符占着不还，同一个 App 下次再开就报 "already in use"，只能退回图层通道
+        if (self.presenter && [self.presenter respondsToSelector:@selector(invalidate)]) {
+            ((void (*)(id, SEL))objc_msgSend)(self.presenter, @selector(invalidate));
         }
     } @catch (NSException *e) {
     }
@@ -435,14 +444,14 @@ static BOOL SFViewTreeContainsCamera(UIView *view, NSInteger depth) {
     }
 
     self.lastLayerCount = added;
-    SFLog(@"%@ 宿主图层 %lu 个：%@", self.bundleIdentifier, (unsigned long)added,
-          [names componentsJoinedByString:@", "]);
+    SFFileLog(@"%@ 宿主图层 %lu 个：%@", self.bundleIdentifier, (unsigned long)added,
+              [names componentsJoinedByString:@", "]);
 
     // 一旦发现相机预览，就把场景的「前台激活」再顶一次：
     // 相机比画面渲染挑剔得多，deactivationReasons 没清干净时 AVCaptureSession 直接失败，
     // 界面照常显示，只是永远不出图。
     if (sawCamera) {
-        SFLog(@"%@ 检测到相机预览图层，唤起相机所需的前台激活", self.bundleIdentifier);
+        SFFileLog(@"%@ 检测到相机预览图层，唤起相机所需的前台激活", self.bundleIdentifier);
         for (NSNumber *delay in @[@0.0, @0.25, @0.8, @2.0]) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                                          (int64_t)(delay.doubleValue * NSEC_PER_SEC)),

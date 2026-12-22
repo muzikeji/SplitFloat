@@ -9,6 +9,27 @@
 		<array>
 			<string>UIApplication</string>
 		</array>
+		<!-- 兜底：有些 roothide/ElleKit 组合不认 Classes，只认 Bundles，
+		     这里列出常见目标 App，任一条命中就注入 -->
+		<key>Bundles</key>
+		<array>
+			<string>com.tencent.xin</string>
+			<string>com.tencent.mqq</string>
+			<string>com.tencent.mp</string>
+			<string>com.apple.camera</string>
+			<string>com.apple.mobilesafari</string>
+			<string>com.apple.AppStore</string>
+			<string>com.apple.Music</string>
+			<string>com.bot.doubao</string>
+			<string>com.quark.browser</string>
+			<string>com.laiwang.DingTalk</string>
+			<string>com.baidu.BaiduMobile</string>
+			<string>com.jkpang.PPHub</string>
+			<string>com.openai.chat</string>
+			<string>com.readdle.ReaddleDocsIPad</string>
+			<string>com.mfcloudcalculate.123networkdisk</string>
+			<string>com.apple.Preferences</string>
+		</array>
 	</dict>
 </dict>
 </plist>

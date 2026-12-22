@@ -1,6 +1,7 @@
 #import "SFSceneRegistry.h"
 #import "SFPrivateAPI.h"
 #import "SFConfig.h"
+#import "SFDiagnostics.h"
 
 // 图层容器可能给的是数组、集合、字典或自定义容器；一律归一化成数组
 static NSArray *SFAsLayerArray(id object) {
@@ -244,7 +245,19 @@ static void SFCamHelperHeartbeat(CFNotificationCenterRef center, void *observer,
                                  CFDictionaryRef userInfo) {
     NSString *bundle = userInfo ? (__bridge NSString *)CFDictionaryGetValue(userInfo, CFSTR("bundle")) : nil;
     NSString *what = userInfo ? (__bridge NSString *)CFDictionaryGetValue(userInfo, CFSTR("what")) : nil;
-    SFLog(@"[相机助手] %@ %@", bundle ?: @"?", what ?: @"在线");
+    SFFileLog(@"[相机助手] %@ %@", bundle ?: @"?", what ?: @"在线");
+}
+
+// App 是被小窗冷启动的时候，「托管=1」的通知早就发过了，新进程等于没听见。
+// 所以 App 内助手起来后先喊一声 hello，这里立刻补一条托管状态回去。
+static void SFCamHelperHello(CFNotificationCenterRef center, void *observer,
+                             CFNotificationName name, const void *object,
+                             CFDictionaryRef userInfo) {
+    NSString *bundle = userInfo ? (__bridge NSString *)CFDictionaryGetValue(userInfo, CFSTR("bundle")) : nil;
+    if (![bundle isKindOfClass:[NSString class]] || bundle.length == 0) return;
+    BOOL managed = [SFManagedIDs() containsObject:bundle];
+    SFFileLog(@"[相机助手] %@ 来报到（当前托管=%d）", bundle, managed ? 1 : 0);
+    if (managed) [SFSceneRegistry broadcastHostedState:bundle hosted:YES];
 }
 
 + (void)installCameraHelperHeartbeat {
@@ -255,7 +268,12 @@ static void SFCamHelperHeartbeat(CFNotificationCenterRef center, void *observer,
                                         CFSTR("com.muzikeji.splitfloat.camalive"),
                                         NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
-        SFLog(@"[相机助手] 已开始监听 App 内助手心跳");
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        NULL, SFCamHelperHello,
+                                        CFSTR("com.muzikeji.splitfloat.camhello"),
+                                        NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        SFFileLog(@"[相机助手] 已开始监听 App 内助手心跳");
     });
 }
 
@@ -298,9 +316,9 @@ static void SFCamHelperHeartbeat(CFNotificationCenterRef center, void *observer,
                 mutable, @selector(setDeactivationReasons:), (unsigned long long)0);
         }
         [self pushSettings:mutable toScene:scene];
-        SFLog(@"%@ 相机前台态已重推", bundleIdentifier);
+        SFFileLog(@"%@ 相机前台态已重推", bundleIdentifier);
     } @catch (NSException *e) {
-        SFLog(@"%@ 相机前台态重推异常: %@", bundleIdentifier, e.reason);
+        SFFileLog(@"%@ 相机前台态重推异常: %@", bundleIdentifier, e.reason);
     }
 }
 
@@ -319,7 +337,7 @@ static void SFCamHelperHeartbeat(CFNotificationCenterRef center, void *observer,
             ((void (*)(id, SEL, id, id))objc_msgSend)(scene, plain, settings, nil);
         }
     } @catch (NSException *e) {
-        SFLog(@"推送场景设置异常: %@", e.reason);
+        SFFileLog(@"推送场景设置异常: %@", e.reason);
     }
 }
 
@@ -739,9 +757,9 @@ static dispatch_queue_t SFAssertionQueue(void) {
                                                                &error);
         if (ok) {
             @synchronized(SFAssertions()) { SFAssertions()[bundleIdentifier] = assertion; }
-            SFLog(@"%@ pid=%d 已拿到进程断言", bundleIdentifier, pid);
+            SFFileLog(@"%@ pid=%d 已拿到进程断言", bundleIdentifier, pid);
         } else {
-            SFLog(@"%@ 进程断言失败: %@", bundleIdentifier, error);
+            SFFileLog(@"%@ 进程断言失败: %@", bundleIdentifier, error);
         }
 
         // 相机看的是 RunningBoard 的前台态，不是 UI。顺手挂一条 frontboard Foreground 断言，
@@ -759,8 +777,8 @@ static dispatch_queue_t SFAssertionQueue(void) {
                     NSError *fgError = nil;
                     BOOL fgOK = ((BOOL (*)(id, SEL, NSError **))objc_msgSend)(
                         fg, @selector(acquireWithError:), &fgError);
-                    SFLog(@"%@ 前台断言 -> %d %@", bundleIdentifier, fgOK,
-                          fgOK ? @"" : (fgError.localizedDescription ?: @""));
+                    SFFileLog(@"%@ 前台断言 -> %d %@", bundleIdentifier, fgOK,
+                           fgOK ? @"" : (fgError.localizedDescription ?: @""));
                     if (fgOK) {
                         @synchronized(SFForegroundAssertions()) {
                             SFForegroundAssertions()[bundleIdentifier] = fg;
@@ -769,7 +787,7 @@ static dispatch_queue_t SFAssertionQueue(void) {
                 }
             }
         } @catch (NSException *e) {
-            SFLog(@"前台断言异常: %@", e.reason);
+            SFFileLog(@"前台断言异常: %@", e.reason);
         }
 
         // 有些系统上进程已经被挂起，补一刀 SIGCONT

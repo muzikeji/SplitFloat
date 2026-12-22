@@ -125,7 +125,9 @@ static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
 }
 
 - (BOOL)isVisibleOnScreen {
-    return !self.hidden && self.alpha > 0.01 && self.windowScene != nil && self.superview != nil;
+    // 以前多判了一条 superview != nil：iOS 16 上没绑 windowScene 的老式窗口 superview 恒为 nil，
+    // 于是「把手不在屏上」每 2 秒误报一次、白重挂 30 次，把日志刷爆还把相机诊断挤出去。
+    return !self.hidden && self.alpha > 0.01 && (self.windowScene != nil || self.windowLevel > 0);
 }
 
 - (void)install {

@@ -22,6 +22,7 @@
 
 static NSString *const kSFHostedNote = @"com.muzikeji.splitfloat.hosted";
 static NSString *const kSFAliveNote = @"com.muzikeji.splitfloat.camalive";
+static NSString *const kSFHelloNote = @"com.muzikeji.splitfloat.camhello";
 static const void *kSFRetryKey = &kSFRetryKey;
 
 // 当前进程是否正被装在小窗里（由 SpringBoard 通过 darwin 通知告知）
@@ -44,6 +45,48 @@ static void SFPostHeartbeat(NSString *what) {
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                          (__bridge CFNotificationName)kSFAliveNote,
                                          NULL, (__bridge CFDictionaryRef)info, true);
+}
+
+static NSString *SFVideoAuthText(void) {
+    switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo]) {
+        case AVAuthorizationStatusAuthorized: return @"相机权限=已授权";
+        case AVAuthorizationStatusDenied: return @"相机权限=被拒";
+        case AVAuthorizationStatusRestricted: return @"相机权限=受限";
+        case AVAuthorizationStatusNotDetermined: return @"相机权限=还没问过";
+        default: return @"相机权限=未知";
+    }
+}
+
+// 相机在系统层面被打断/报错时，把原因回传 SpringBoard —— 这是判断
+// 「到底是 App 自己不肯开」还是「mediaserverd 认定不在前台」的关键证据。
+static void SFInstallCameraObservers(void) {
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+
+    [nc addObserverForName:AVCaptureSessionDidStartRunningNotification
+                    object:nil queue:nil
+                usingBlock:^(NSNotification *note) {
+        if (gSFHosted) SFPostHeartbeat(@"相机已开始出流");
+    }];
+
+    [nc addObserverForName:AVCaptureSessionWasInterruptedNotification
+                    object:nil queue:nil
+                usingBlock:^(NSNotification *note) {
+        NSNumber *reason = note.userInfo[AVCaptureSessionInterruptionReasonKey];
+        SFPostHeartbeat([NSString stringWithFormat:@"相机被打断 reason=%@", reason ?: @"?"]);
+    }];
+
+    [nc addObserverForName:AVCaptureSessionRuntimeErrorNotification
+                    object:nil queue:nil
+                usingBlock:^(NSNotification *note) {
+        NSError *error = note.userInfo[AVCaptureSessionErrorKey];
+        SFPostHeartbeat([NSString stringWithFormat:@"相机运行错误 %@", error.localizedDescription ?: @"?"]);
+    }];
+
+    [nc addObserverForName:AVCaptureSessionDidStopRunningNotification
+                    object:nil queue:nil
+                usingBlock:^(NSNotification *note) {
+        if (gSFHosted) SFPostHeartbeat(@"相机停止出流");
+    }];
 }
 
 static BOOL SFIsUIKitProcess(void) {
@@ -102,14 +145,24 @@ static void SFHostedStateCallback(CFNotificationCenterRef center,
 
 - (void)startRunning {
     %orig;
-    if (self.isRunning) return;
+    BOOL running = self.isRunning;
+    if (running) return;
 
     // 小窗刚挂上时经常被判「不在前台」，一次失败就永久黑屏。这里退避重试几次。
     NSNumber *tries = objc_getAssociatedObject(self, kSFRetryKey);
     NSInteger attempt = tries.integerValue;
-    if (attempt >= 5) return;
+    if (attempt >= 6) {
+        if (attempt == 6) {
+            objc_setAssociatedObject(self, kSFRetryKey, @(attempt + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            SFPostHeartbeat(@"相机 6 次重试都没起来");
+        }
+        return;
+    }
     objc_setAssociatedObject(self, kSFRetryKey, @(attempt + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (attempt == 0) SFPostHeartbeat(@"相机启动，准备重试兜底");
+    if (attempt == 0 || attempt == 3) {
+        SFPostHeartbeat([NSString stringWithFormat:@"startRunning 调用后仍未运行（第 %ld 次 %@，宿主=%d）",
+                         (long)(attempt + 1), SFVideoAuthText(), gSFHosted ? 1 : 0]);
+    }
 
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
@@ -141,7 +194,14 @@ static void SFHostedStateCallback(CFNotificationCenterRef center,
                                     CFNotificationSuspensionBehaviorDeliverImmediately);
 
     // 告诉 SpringBoard：这个 App 里的助手已经注入成功（没有这行日志就说明注入没进来）
-    SFPostHeartbeat(@"助手已注入");
+    SFInstallCameraObservers();
+    SFPostHeartbeat([NSString stringWithFormat:@"助手已注入 %@", SFVideoAuthText()]);
+
+    // 冷启动时托管通知已经错过了，主动报到让 SpringBoard 补一条状态
+    NSDictionary *hello = @{ @"bundle": SFSelfBundleIdentifier() ?: @"" };
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         (__bridge CFNotificationName)kSFHelloNote,
+                                         NULL, (__bridge CFDictionaryRef)hello, true);
 
     %init(SFAppGroup);
 }
