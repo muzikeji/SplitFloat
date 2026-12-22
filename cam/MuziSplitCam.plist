@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Filter</key>
+	<dict>
+		<!-- 注入所有带 UIKit 的进程：相机是「进程级」能力，必须在 App 自己的进程里修 -->
+		<key>Classes</key>
+		<array>
+			<string>UIApplication</string>
+		</array>
+	</dict>
+</dict>
+</plist>

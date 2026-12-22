@@ -25,6 +25,13 @@ static NSArray *SFAsLayerArray(id object) {
     return nil;
 }
 
+static NSMutableDictionary<NSString *, id> *SFForegroundAssertions(void) {
+    static NSMutableDictionary *dict;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ dict = [NSMutableDictionary dictionary]; });
+    return dict;
+}
+
 static NSMutableDictionary<NSString *, id> *SFAssertions(void) {
     static NSMutableDictionary *dict;
     static dispatch_once_t once;
@@ -230,6 +237,19 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
     }
 }
 
+#pragma mark - 前台广播 / 相机
+
+// 告诉 App 内的相机辅助 dylib：「你现在被装在小窗里」，让它把 applicationState 报成 Active。
+// 相机是唯一被 iOS 硬性绑定在前台状态上的能力，光有画面渲染不够。
++ (void)broadcastHostedState:(NSString *)bundleIdentifier hosted:(BOOL)hosted {
+    if (bundleIdentifier.length == 0) return;
+    static CFStringRef note = CFSTR("com.muzikeji.splitfloat.hosted");
+    NSDictionary *info = @{ @"bundle": bundleIdentifier, @"hosted": (hosted ? @"1" : @"0") };
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         note, NULL,
+                                         (__bridge CFDictionaryRef)info, true);
+}
+
 + (void)wakeCameraForBundleIdentifier:(NSString *)bundleIdentifier {
     if (bundleIdentifier.length == 0) return;
     id scene = [self sceneForBundleIdentifier:bundleIdentifier];
@@ -385,6 +405,7 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
     SFLog(@"开始保活 %@（共 %lu 个）", bundleIdentifier, (unsigned long)SFManagedIDs().count);
     [self startKeepAliveForBundleIdentifier:bundleIdentifier];
     [self acquireProcessAssertionForBundleIdentifier:bundleIdentifier];
+    [self broadcastHostedState:bundleIdentifier hosted:YES];
 
     // 立即把场景推回前台态，触发它重新建立渲染图层
     id scene = [self sceneForBundleIdentifier:bundleIdentifier];
@@ -396,6 +417,7 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
     [SFManagedIDs() removeObject:bundleIdentifier];
     [self stopKeepAliveForBundleIdentifier:bundleIdentifier];
     [self releaseProcessAssertionForBundleIdentifier:bundleIdentifier];
+    [self broadcastHostedState:bundleIdentifier hosted:NO];
     SFLog(@"结束保活 %@", bundleIdentifier);
 }
 
@@ -697,6 +719,34 @@ static dispatch_queue_t SFAssertionQueue(void) {
             SFLog(@"%@ 进程断言失败: %@", bundleIdentifier, error);
         }
 
+        // 相机看的是 RunningBoard 的前台态，不是 UI。顺手挂一条 frontboard Foreground 断言，
+        // 拿不到也无害（会被系统直接拒掉），拿得到相机就能起。
+        @try {
+            Class domainCls = NSClassFromString(@"RBSDomainAttribute");
+            if (domainCls && assertionCls && targetCls) {
+                id domain = ((id (*)(id, SEL, id, id))objc_msgSend)(
+                    [domainCls alloc], @selector(initWithDomain:name:),
+                    @"com.apple.frontboard", @"Foreground");
+                if (domain) {
+                    id fg = ((id (*)(id, SEL, id, id, id))objc_msgSend)(
+                        [assertionCls alloc], @selector(initWithExplanation:target:attributes:),
+                        @"MuziSplit 相机前台", target, @[domain]);
+                    NSError *fgError = nil;
+                    BOOL fgOK = ((BOOL (*)(id, SEL, NSError **))objc_msgSend)(
+                        fg, @selector(acquireWithError:), &fgError);
+                    SFLog(@"%@ 前台断言 -> %d %@", bundleIdentifier, fgOK,
+                          fgOK ? @"" : (fgError.localizedDescription ?: @""));
+                    if (fgOK) {
+                        @synchronized(SFForegroundAssertions()) {
+                            SFForegroundAssertions()[bundleIdentifier] = fg;
+                        }
+                    }
+                }
+            }
+        } @catch (NSException *e) {
+            SFLog(@"前台断言异常: %@", e.reason);
+        }
+
         // 有些系统上进程已经被挂起，补一刀 SIGCONT
         kill(pid, SIGCONT);
     } @catch (NSException *e) {
@@ -705,6 +755,7 @@ static dispatch_queue_t SFAssertionQueue(void) {
 }
 
 + (void)releaseProcessAssertionForBundleIdentifier:(NSString *)bundleIdentifier {
+    NSString *hostedKey = [bundleIdentifier copy];
     id assertion = nil;
     @synchronized(SFAssertions()) { assertion = SFAssertions()[bundleIdentifier]; }
     if (!assertion) return;
@@ -716,6 +767,15 @@ static dispatch_queue_t SFAssertionQueue(void) {
         SFLog(@"释放断言异常: %@", e.reason);
     }
     @synchronized(SFAssertions()) { [SFAssertions() removeObjectForKey:bundleIdentifier]; }
+
+    id fgAssertion = nil;
+    @synchronized(SFForegroundAssertions()) {
+        fgAssertion = SFForegroundAssertions()[hostedKey];
+        [SFForegroundAssertions() removeObjectForKey:hostedKey];
+    }
+    if (fgAssertion && [fgAssertion respondsToSelector:@selector(invalidate)]) {
+        ((void (*)(id, SEL))objc_msgSend)(fgAssertion, @selector(invalidate));
+    }
 }
 
 #pragma mark - 回桌面
