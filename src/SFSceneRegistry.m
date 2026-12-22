@@ -246,6 +246,19 @@ static void SFCamHelperHeartbeat(CFNotificationCenterRef center, void *observer,
     NSString *bundle = userInfo ? (__bridge NSString *)CFDictionaryGetValue(userInfo, CFSTR("bundle")) : nil;
     NSString *what = userInfo ? (__bridge NSString *)CFDictionaryGetValue(userInfo, CFSTR("what")) : nil;
     SFFileLog(@"[相机助手] %@ %@", bundle ?: @"?", what ?: @"在线");
+
+    // 小窗里相机被系统拦死：这个窗口再留着也只是黑屏，直接把 App 切回原生全屏，
+    // 用户至少能正常扫码（不这样做的话他只能看着一块黑的预览框）。
+    if (bundle.length && [what containsString:@"相机需要全屏"]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            id manager = ((id (*)(id, SEL))objc_msgSend)((id)NSClassFromString(@"SFWindowManager"),
+                                                         @selector(sharedInstance));
+            SEL sel = NSSelectorFromString(@"expandToNativeForBundleIdentifier:");
+            if (manager && [manager respondsToSelector:sel]) {
+                ((void (*)(id, SEL, id))objc_msgSend)(manager, sel, bundle);
+            }
+        });
+    }
 }
 
 // App 是被小窗冷启动的时候，「托管=1」的通知早就发过了，新进程等于没听见。

@@ -685,6 +685,24 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     SFLog(@"打开小窗 %@（当前 %lu 个）", bundleIdentifier, (unsigned long)self.windows.count);
 }
 
+- (void)expandToNativeForBundleIdentifier:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return;
+    SFFloatingWindow *window = self.windows[bundleIdentifier];
+    if (!window) {
+        // 已经不在了，直接后台拉起来就好
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            [SFSceneRegistry openNatively:bundleIdentifier];
+        });
+        return;
+    }
+    SFFileLog(@"相机需要全屏：%@ 自动切回原生", bundleIdentifier);
+    NSString *identifier = bundleIdentifier;
+    [self closeFloatingWindowForBundleIdentifier:identifier];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [SFSceneRegistry openNatively:identifier];
+    });
+}
+
 #pragma mark - 缩小到角落图标
 
 - (void)minimizeWindow:(SFFloatingWindow *)window {

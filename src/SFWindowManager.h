@@ -26,6 +26,8 @@
 /// 按 bundle id 直接开小窗（供图标长按菜单使用）
 - (void)openFloatingForBundleIdentifier:(NSString *)bundleIdentifier;
 - (void)closeFloatingWindowForBundleIdentifier:(NSString *)bundleIdentifier;
+// 相机在小窗里被系统拦住时用：把这个 App 切回原生全屏，扫码这类功能才真的能用
+- (void)expandToNativeForBundleIdentifier:(NSString *)bundleIdentifier;
 - (void)closeAllFloatingWindows;
 /// 已自动收起（不显示在屏幕上）的缩小图标，按打开顺序返回；面板顶部会展示它们
 - (NSArray<SFMinimizedIconWindow *> *)autoHiddenIcons;

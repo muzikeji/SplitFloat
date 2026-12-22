@@ -154,7 +154,7 @@ static void SFHostedStateCallback(CFNotificationCenterRef center,
     if (attempt >= 6) {
         if (attempt == 6) {
             objc_setAssociatedObject(self, kSFRetryKey, @(attempt + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            SFPostHeartbeat(@"相机 6 次重试都没起来");
+            SFPostHeartbeat(@"相机需要全屏（小窗里被系统拦住了）");
         }
         return;
     }
