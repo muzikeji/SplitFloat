@@ -13,6 +13,7 @@
 #import "SFPreferences.h"
 #import "SFSceneRegistry.h"
 #import "SFConfig.h"
+#import "SFMuziAuth.h"
 
 @interface SFWindowManager ()
 @property (nonatomic, strong) NSMutableDictionary<NSString *, SFFloatingWindow *> *windows;
@@ -126,6 +127,7 @@
         [SFPreferences startObservingChanges:^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
+            SFInvalidateActivationCache();   // 设置页激活/注销后立刻生效，不用等 60s 缓存
             [self ensureUsableEntryPoint];
             [[SFEdgeHandleWindow sharedHandle] applyPreferences];
             [self rebuildSummonGestures];
@@ -624,9 +626,45 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     return MIN(value, 8);
 }
 
+- (void)showLicenseRequiredAlert {
+    void (^present)(void) = ^{
+        UIWindowScene *scene = SFActiveWindowScene();
+        UIViewController *root = scene.keyWindow.rootViewController;
+        if (!root) return;
+        UIAlertController *alert =
+            [UIAlertController alertControllerWithTitle:@"MuziSplit 未激活"
+                                                message:@"悬浮小窗需要激活后使用。\n\n"
+                                                         @"MuziSplit 与 MUPill 共用同一个激活码，"
+                                                         @"在「设置 → MuziSplit → 授权」里输入即可，"
+                                                         @"一次激活两边都生效。"
+                                         preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"去激活" style:UIAlertActionStyleDefault
+                                               handler:^(UIAlertAction *a) {
+            // 私有符号运行时解析，避免为一行调用引入新的链接依赖
+            void *services = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_LAZY);
+            if (services) {
+                int (*launch)(CFStringRef, Boolean) =
+                    (int (*)(CFStringRef, Boolean))dlsym(services, "SBSLaunchApplicationWithIdentifier");
+                if (launch) launch(CFSTR("com.apple.Preferences"), false);
+            }
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [root presentViewController:alert animated:YES completion:nil];
+    };
+    if ([NSThread isMainThread]) present();
+    else dispatch_async(dispatch_get_main_queue(), present);
+}
+
 - (void)openAppInfo:(SFAppInfo *)info {
     if (info.bundleIdentifier.length == 0) return;
     NSString *bundleIdentifier = info.bundleIdentifier;
+
+    // 授权门控：未激活不允许开小窗（与 MUPill 同一套授权，铁律在 SpringBoard 侧）
+    if (!SFLaunchAllowed()) {
+        SFFileLog(@"未激活，拦截悬浮启动 %@", bundleIdentifier);
+        [self showLicenseRequiredAlert];
+        return;
+    }
 
     SFFloatingWindow *existing = self.windows[bundleIdentifier];
     if (existing) {

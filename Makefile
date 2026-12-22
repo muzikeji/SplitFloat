@@ -18,6 +18,14 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = SplitFloat
 
+# MuziAuthShield 授权 SDK（Ed25519 验签 + 7 天 token 自动续期 + 多进程共享存储）
+SHIELD_FILES = Shield/MuziAuthShield.m Shield/DXShieldCrypto.m Shield/DXTweakGuard.m \
+	Shield/ed25519/add_scalar.c Shield/ed25519/fe.c Shield/ed25519/ge.c \
+	Shield/ed25519/key_exchange.c Shield/ed25519/keypair.c Shield/ed25519/sc.c \
+	Shield/ed25519/seed.c Shield/ed25519/sha512.c Shield/ed25519/sign.c \
+	Shield/ed25519/verify.c
+SHIELD_CFLAGS = -IShield -IShield/ed25519
+
 SplitFloat_FILES = Tweak.xm \
 	src/SFUtil.m \
 	src/SFPreferences.m \
@@ -33,10 +41,11 @@ SplitFloat_FILES = Tweak.xm \
 	src/SFAppPickerViewController.m \
 	src/SFSettingsViewController.m \
 	src/SFDiagnostics.m \
-	src/SFDiagnosticsViewController.m
+	src/SFDiagnosticsViewController.m \
+	$(SHIELD_FILES)
 
-SplitFloat_CFLAGS = -fobjc-arc -Isrc -Wall
-SplitFloat_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore
+SplitFloat_CFLAGS = -fobjc-arc -Isrc -Wall -w $(SHIELD_CFLAGS) -DSF_SHIELD_OWNER=1
+SplitFloat_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore Security SystemConfiguration
 # 所有私有符号（FBScene、SBSLaunchApplicationWithIdentifier、MSHookMessageEx）都运行时解析，
 # 这样不依赖私有 .tbd，也不会因为 SDK 版本缺 framework 而链接失败
 SplitFloat_LDFLAGS = -undefined dynamic_lookup
