@@ -84,6 +84,7 @@
 
     SFLog(@"加载完成，等待 SpringBoard 就绪");
     [SFSceneRegistry installCameraHelperHeartbeat];
+    [SFSceneRegistry broadcastURLInterceptState];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         SFFileLog(@"入口状态：把手=%@ 手势=%@（%@ 指）",
@@ -447,7 +448,12 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 
     SFAppPickerViewController *picker = [[SFAppPickerViewController alloc] init];
 
-    UIWindow *window = [[UIWindow alloc] initWithWindowScene:SFActiveWindowScene()];
+    // 面板要系统键盘，必须挂在「前台且 key」的场景上；随便一个场景会出现
+    // 输入框成了 first responder 但键盘永远不来的情况。
+    UIWindowScene *pickerScene = SFKeyboardWindowScene();
+    SFFileLog(@"面板场景 = %@ state=%ld", pickerScene ? NSStringFromClass([pickerScene class]) : @"无（退化成老式窗口）",
+              (long)(pickerScene ? pickerScene.activationState : -1));
+    UIWindow *window = pickerScene ? [[UIWindow alloc] initWithWindowScene:pickerScene] : nil;
     if (!window) window = [[UIWindow alloc] initWithFrame:SFScreenBounds()];
     window.frame = SFScreenBounds();
     window.windowLevel = SFWindowLevelPicker;

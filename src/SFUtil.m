@@ -13,6 +13,24 @@ UIWindowScene *SFActiveWindowScene(void) {
     return fallback;
 }
 
+UIWindowScene *SFKeyboardWindowScene(void) {
+    UIApplication *app = [UIApplication sharedApplication];
+    UIWindowScene *foregroundScene = nil;
+    UIWindowScene *keyScene = nil;
+
+    for (UIScene *scene in app.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        UIWindowScene *windowScene = (UIWindowScene *)scene;
+        if (windowScene.activationState == UISceneActivationStateForegroundActive && !foregroundScene) {
+            foregroundScene = windowScene;
+        }
+        for (UIWindow *window in windowScene.windows) {
+            if (window.isKeyWindow && !keyScene) keyScene = windowScene;
+        }
+    }
+    return foregroundScene ?: keyScene ?: SFActiveWindowScene();
+}
+
 NSArray<UIWindow *> *SFAllWindows(void) {
     NSMutableArray<UIWindow *> *windows = [NSMutableArray array];
     for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {

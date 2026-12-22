@@ -2,6 +2,7 @@
 #import "SFPrivateAPI.h"
 #import "SFConfig.h"
 #import "SFDiagnostics.h"
+#import "SFPreferences.h"
 
 @interface SFSceneRegistry (SFCamEvents)
 + (void)registerCamEventsForBundle:(NSString *)bundleIdentifier;
@@ -286,6 +287,9 @@ static void SFCamEventCallback(CFNotificationCenterRef center, void *observer,
     } else if ([event hasPrefix:@"re"]) {
         readable = [NSString stringWithFormat:@"相机运行报错，code=%@",
                     [event substringFromIndex:2]];
+    } else if ([event hasPrefix:@"uf."]) {
+        NSString *target = [event substringFromIndex:3];
+        readable = [NSString stringWithFormat:@"URL 唤起，改为浮窗启动 %@", target];
     } else if ([event isEqualToString:@"st"]) {
         readable = @"相机已开始出流";
     } else if ([event isEqualToString:@"sp"]) {
@@ -296,6 +300,18 @@ static void SFCamEventCallback(CFNotificationCenterRef center, void *observer,
     }
 
     SFFileLog(@"[相机助手] %@ %@", bundle, readable);
+
+    if ([event hasPrefix:@"uf."]) {
+        NSString *target = [event substringFromIndex:3];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            id manager = ((id (*)(id, SEL))objc_msgSend)((id)NSClassFromString(@"SFWindowManager"),
+                                                         @selector(sharedInstance));
+            SEL sel = NSSelectorFromString(@"openFloatingForBundleIdentifier:");
+            if (manager && [manager respondsToSelector:sel]) {
+                ((void (*)(id, SEL, id))objc_msgSend)(manager, sel, target);
+            }
+        });
+    }
 
 }
 
@@ -309,6 +325,12 @@ static void SFCamEventCallback(CFNotificationCenterRef center, void *observer,
                                         NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
         SFFileLog(@"[相机助手] 已开始监听 App 内助手消息");
+        for (NSString *known in @[@"com.tencent.xin", @"com.tencent.mqq", @"com.apple.mobilesafari",
+                                  @"com.apple.camera", @"com.taobao.taobao", @"com.bot.doubao",
+                                  @"com.jingdong.app.mall", @"com.taobao.idlefish", @"com.ss.iphone.ugc.Aweme",
+                                  @"com.xingin.discover", @"com.sina.weibo", @"com.alipay.iphoneclient"]) {
+            [self registerURLEventForBundle:known];
+        }
     });
 }
 
@@ -354,6 +376,34 @@ static NSMutableSet<NSString *> *SFRegisteredCamBundles(void) {
                                         (__bridge CFStringRef)name, NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
     }
+    // URL 唤起事件的命名是 cam.uf.<目标 bundle>，不跟 <event>.<bundle> 同构，单独注册
+    [self registerURLEventForBundle:bundleIdentifier];
+}
+
++ (void)registerURLEventForBundle:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return;
+    static NSMutableSet *registered;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ registered = [NSMutableSet set]; });
+    @synchronized(registered) {
+        if ([registered containsObject:bundleIdentifier]) return;
+        [registered addObject:bundleIdentifier];
+    }
+    NSString *name = [NSString stringWithFormat:@"com.muzikeji.splitfloat.cam.uf.%@", bundleIdentifier];
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL, SFCamEventCallback,
+                                    (__bridge CFStringRef)name, NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+}
+
+// URL 拦截开关：App 里没法可靠读 SpringBoard 的偏好，这里用通知名同步过去
++ (void)broadcastURLInterceptState {
+    BOOL enabled = [SFPreferences boolForKey:@"SFURLSchemeFloating" fallback:YES];
+    NSString *name = [NSString stringWithFormat:@"com.muzikeji.splitfloat.urlsw.%@",
+                      enabled ? @"1" : @"0"];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         (__bridge CFNotificationName)name, NULL, NULL, true);
+    SFFileLog(@"URL 拦截开关已广播：%@", enabled ? @"开" : @"关");
 }
 
 + (void)broadcastHostedState:(NSString *)bundleIdentifier hosted:(BOOL)hosted {
@@ -394,6 +444,8 @@ static NSMutableSet<NSString *> *SFRegisteredCamBundles(void) {
         }
         [self pushSettings:mutable toScene:scene];
         SFFileLog(@"%@ 相机前台态已重推", bundleIdentifier);
+        // 顺手把真实的进程状态记下来：相机被拒到底是「进程被挂起」还是别的原因
+        [self describeProcessStateForBundleIdentifier:bundleIdentifier];
     } @catch (NSException *e) {
         SFFileLog(@"%@ 相机前台态重推异常: %@", bundleIdentifier, e.reason);
     }
@@ -793,6 +845,107 @@ static dispatch_queue_t SFAssertionQueue(void) {
     });
 }
 
+
+#pragma mark - RunningBoard 前台态诊断
+
+// 一次性把 frontboard 域里真实存在的属性名打出来（只用来定位正确名字）
++ (void)dumpFrontboardAttributesOnce {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSArray *candidates = @[@"/System/Library/BackBoard/DomainAttributes",
+                                @"/System/Library/RunningBoard/DomainAttributes",
+                                @"/System/Library/PrivateFrameworks/RunningBoard.framework/DomainAttributes",
+                                @"/System/Library/BackBoard",
+                                @"/System/Library/RunningBoard"];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        for (NSString *dir in candidates) {
+            BOOL isDir = NO;
+            if (![fm fileExistsAtPath:dir isDirectory:&isDir]) continue;
+            if (!isDir) {
+                SFFileLog(@"RB 诊断：%@ 存在（文件）", dir);
+                continue;
+            }
+            NSArray *items = [fm contentsOfDirectoryAtPath:dir error:NULL] ?: @[];
+            SFFileLog(@"RB 诊断：%@ = %@", dir, [items componentsJoinedByString:@", "]);
+            for (NSString *item in items) {
+                if (![item hasSuffix:@".plist"]) continue;
+                NSString *path = [dir stringByAppendingPathComponent:item];
+                id plist = [NSDictionary dictionaryWithContentsOfFile:path];
+                if ([plist isKindOfClass:[NSDictionary class]]) {
+                    NSArray *names = [[(NSDictionary *)plist allKeys] sortedArrayUsingSelector:@selector(compare:)];
+                    SFFileLog(@"RB 诊断：%@ 属性 = %@", item, [names componentsJoinedByString:@", "]);
+                }
+            }
+        }
+    });
+}
+
++ (void)tryForegroundAttributeCandidatesForTarget:(id)target bundleIdentifier:(NSString *)bundleIdentifier {
+    Class domainCls = NSClassFromString(@"RBSDomainAttribute");
+    Class assertionCls = NSClassFromString(@"RBSAssertion");
+    if (!domainCls || !assertionCls || !target) return;
+
+    NSArray *candidates = @[@[@"com.apple.frontboard", @"Frontmost"],
+                            @[@"com.apple.frontboard", @"ForegroundApplication"],
+                            @[@"com.apple.frontboard", @"ForegroundUI"],
+                            @[@"com.apple.springboard", @"Foreground"],
+                            @[@"com.apple.BackBoard", @"Foreground"],
+                            @[@"com.apple.runningboard", @"Foreground"],
+                            @[@"com.apple.UIKit", @"Foreground"]];
+    SEL factory = NSSelectorFromString(@"attributeWithDomain:name:");
+    for (NSArray *pair in candidates) {
+        @try {
+            id domain = ((id (*)(id, SEL, id, id))objc_msgSend)(domainCls, factory, pair[0], pair[1]);
+            if (!domain) continue;
+            id fg = ((id (*)(id, SEL, id, id, id))objc_msgSend)(
+                [assertionCls alloc], @selector(initWithExplanation:target:attributes:),
+                @"MuziSplit 相机前台（候选）", target, @[domain]);
+            NSError *error = nil;
+            BOOL ok = ((BOOL (*)(id, SEL, NSError **))objc_msgSend)(fg,
+                                                                   @selector(acquireWithError:),
+                                                                   &error);
+            SFFileLog(@"%@ 前台候选 %@.%@ -> %d %@", bundleIdentifier, pair[0], pair[1],
+                      ok, ok ? @"" : (error.localizedDescription ?: @""));
+            if (ok) {
+                @synchronized(SFForegroundAssertions()) {
+                    SFForegroundAssertions()[bundleIdentifier] = fg;
+                }
+                return;
+            }
+        } @catch (NSException *e) {
+        }
+    }
+}
+
+// 把 App 此刻真实的 RunningBoard 进程状态打出来：如果是 running-suspended，
+// 相机被拒就是进程级原因；如果已经是 running-active，那就不是进程状态的锅。
++ (void)describeProcessStateForBundleIdentifier:(NSString *)bundleIdentifier {
+    int pid = [self pidForBundleIdentifier:bundleIdentifier];
+    if (pid <= 0) return;
+    @try {
+        Class identifierCls = NSClassFromString(@"RBSProcessIdentifier");
+        Class handleCls = NSClassFromString(@"RBSProcessHandle");
+        SEL withPid = NSSelectorFromString(@"identifierWithPid:");
+        if (!identifierCls || !handleCls || ![identifierCls respondsToSelector:withPid]) return;
+        id identifier = ((id (*)(id, SEL, int))objc_msgSend)(identifierCls, withPid, pid);
+        SEL handleSel = NSSelectorFromString(@"handleForIdentifier:error:");
+        NSError *error = nil;
+        id handle = ((id (*)(id, SEL, id, NSError **))objc_msgSend)(handleCls, handleSel,
+                                                                   identifier, &error);
+        if (!handle) {
+            SFFileLog(@"%@ 进程状态取不到: %@", bundleIdentifier, error.localizedDescription);
+            return;
+        }
+        id state = nil;
+        if ([handle respondsToSelector:@selector(currentState)]) {
+            state = ((id (*)(id, SEL))objc_msgSend)(handle, @selector(currentState));
+        }
+        SFFileLog(@"%@ 进程状态 = %@", bundleIdentifier, state ?: @"?");
+    } @catch (NSException *e) {
+        SFFileLog(@"%@ 进程状态异常: %@", bundleIdentifier, e.reason);
+    }
+}
+
 + (void)acquireProcessAssertionNow:(NSString *)bundleIdentifier retries:(NSInteger)retries {
     int pid = [self pidForBundleIdentifier:bundleIdentifier];
     if (pid <= 0) {
@@ -864,6 +1017,12 @@ static dispatch_queue_t SFAssertionQueue(void) {
                         @synchronized(SFForegroundAssertions()) {
                             SFForegroundAssertions()[bundleIdentifier] = fg;
                         }
+                    } else {
+                        // 「域里找不到这个属性名」说明名字不对：把域里真实存在的属性名
+                        // 打一份出来，同时把常见候选名都试一遍。
+                        [self dumpFrontboardAttributesOnce];
+                        [self tryForegroundAttributeCandidatesForTarget:target
+                                                         bundleIdentifier:bundleIdentifier];
                     }
                 }
             }

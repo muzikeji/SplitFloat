@@ -28,11 +28,14 @@
 
 static NSString *const kSFHostedPrefix = @"com.muzikeji.splitfloat.hosted.";
 static NSString *const kSFEventPrefix  = @"com.muzikeji.splitfloat.cam.";
+static NSString *const kSFURLSwitchPrefix = @"com.muzikeji.splitfloat.urlsw.";
 static const void *kSFRetryKey = &kSFRetryKey;
 
 // 当前进程是否正被装在小窗里（由 SpringBoard 通过 darwin 通知告知）
 static BOOL gSFHosted = NO;
 static BOOL gSFReportedActive = NO;
+// URL Schemes 拦截开关（SpringBoard 侧同步过来，默认开）
+static BOOL gSFURLInterceptEnabled = YES;
 
 static NSString *SFSelfBundleIdentifier(void) {
     static NSString *identifier;
@@ -213,24 +216,19 @@ static BOOL SFIsBackgroundNote(NSString *name) {
     %orig;
     if (self.isRunning) return;
 
-    // 小窗刚挂上时经常被判「不在前台」，一次失败就永久黑屏。这里退避重试几次。
+    // 小窗刚挂上时经常被系统判「不在前台」，一次失败就永久黑屏。
+    // 但重试不能太密：0.4s × 7 次连着 start 会被 mediaserverd 判成
+    // 「设备被另一个 client 占用」（interruption reason=1），越试越起不来。
     NSNumber *tries = objc_getAssociatedObject(self, kSFRetryKey);
     NSInteger attempt = tries.integerValue;
-    if (attempt > 6) return;
+    if (attempt >= 3 || !gSFHosted) return;
 
     objc_setAssociatedObject(self, kSFRetryKey, @(attempt + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
-    if (attempt == 6) {
-        // 已经不是「第一帧还没准备好」了：重试到底也起不来，让 SpringBoard 切回原生全屏
-        SFPostEvent(SFEventWithCode(@"sf", attempt + 1));
-        return;
-    }
-    if (attempt == 0 || attempt == 3) {
-        SFPostEvent(SFEventWithCode(@"sf", attempt + 1));
-    }
+    SFPostEvent(SFEventWithCode(@"sf", attempt + 1));
 
     __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+    NSTimeInterval delay = 0.6 + attempt * 0.5;   // 0.6 / 1.1 / 1.6 秒
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         AVCaptureSession *session = weakSelf;
         if (!session || session.isRunning) return;
@@ -242,6 +240,102 @@ static BOOL SFIsBackgroundNote(NSString *name) {
 - (void)stopRunning {
     objc_setAssociatedObject(self, kSFRetryKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     %orig;
+}
+
+%end
+
+%end
+
+
+// ============================================================
+// URL Schemes 拦截（App 侧）
+// SpringBoard 侧的 FBSystemService 在不同 iOS 版本上走的类不一定一样，
+// 直接在这里拦「源 App 发起打开」的那几个公开入口最稳：
+//   UIApplication -openURL:options:completionHandler:
+//   LSApplicationWorkspace -openSensitiveURL:withOptions:(-error:)
+//   LSApplicationWorkspace -openURL:withOptions:(-error:)
+// 拦到后只把「目标 bundle」用通知名报给 SpringBoard，由它开成小窗。
+// ============================================================
+static void SFURLSwitchCallback(CFNotificationCenterRef center, void *observer, CFNotificationName name,
+                                const void *object, CFDictionaryRef userInfo) {
+    NSString *value = [(__bridge NSString *)name lastPathComponent];
+    gSFURLInterceptEnabled = [value isEqualToString:@"1"];
+}
+
+static BOOL SFFindBundleForURLString(NSString *string, NSString **outBundle) {
+    if (string.length == 0) return NO;
+    Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+    SEL defaultSel = NSSelectorFromString(@"defaultWorkspace");
+    if (!workspaceClass || ![workspaceClass respondsToSelector:defaultSel]) return NO;
+
+    id workspace = ((id (*)(id, SEL))objc_msgSend)((id)workspaceClass, defaultSel);
+    if (!workspace) return NO;
+
+    NSURL *url = [NSURL URLWithString:string];
+    if (!url) return NO;
+
+    SEL lookup = NSSelectorFromString(@"applicationForOpeningURL:");
+    if ([workspace respondsToSelector:lookup]) {
+        id proxy = ((id (*)(id, SEL, id))objc_msgSend)(workspace, lookup, url);
+        NSString *bundle = nil;
+        @try { bundle = [proxy valueForKey:@"bundleIdentifier"]; } @catch (NSException *e) {}
+        if ([bundle isKindOfClass:[NSString class]] && bundle.length) {
+            *outBundle = bundle;
+            return YES;
+        }
+    }
+    return NO;
+}
+
+// 返回 YES 表示「已经改写为小窗启动，调用方不用再走原逻辑」
+static BOOL SFInterceptURLString(id urlOrString) {
+    if (!gSFURLInterceptEnabled) return NO;
+    NSString *string = nil;
+    if ([urlOrString isKindOfClass:[NSURL class]]) {
+        string = [(NSURL *)urlOrString absoluteString];
+    } else if ([urlOrString isKindOfClass:[NSString class]]) {
+        string = (NSString *)urlOrString;
+    }
+    if (string.length == 0) return NO;
+
+    NSString *bundle = nil;
+    if (!SFFindBundleForURLString(string, &bundle)) return NO;
+    if ([bundle isEqualToString:SFSelfBundleIdentifier()]) return NO;   // 自己跳自己不管
+    if ([bundle isEqualToString:@"com.apple.springboard"]) return NO;
+
+    SFPostEvent([NSString stringWithFormat:@"uf.%@", bundle]);
+    return YES;
+}
+
+%group SFURLGroup
+
+%hook UIApplication
+
+- (BOOL)openURL:(NSURL *)url options:(NSDictionary *)options completionHandler:(void (^)(BOOL))completion {
+    if (SFInterceptURLString(url)) {
+        if (completion) completion(YES);
+        return YES;
+    }
+    return %orig;
+}
+
+%end
+
+%hook LSApplicationWorkspace
+
+- (BOOL)openSensitiveURL:(id)url withOptions:(id)options {
+    if (SFInterceptURLString(url)) return YES;
+    return %orig;
+}
+
+- (BOOL)openSensitiveURL:(id)url withOptions:(id)options error:(id *)error {
+    if (SFInterceptURLString(url)) return YES;
+    return %orig;
+}
+
+- (BOOL)openURL:(id)url withOptions:(id)options error:(id *)error {
+    if (SFInterceptURLString(url)) return YES;
+    return %orig;
 }
 
 %end
@@ -267,8 +361,18 @@ static BOOL SFIsBackgroundNote(NSString *name) {
 
     SFInstallCameraObservers();
 
+    // URL 拦截开关由 SpringBoard 广播过来（App 自己读不到它的偏好文件）
+    CFNotificationCenterRef urlCenter = CFNotificationCenterGetDarwinNotifyCenter();
+    CFNotificationCenterAddObserver(urlCenter, NULL, SFURLSwitchCallback,
+                                    (__bridge CFStringRef)[kSFURLSwitchPrefix stringByAppendingString:@"1"],
+                                    NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(urlCenter, NULL, SFURLSwitchCallback,
+                                    (__bridge CFStringRef)[kSFURLSwitchPrefix stringByAppendingString:@"0"],
+                                    NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+
     // 告诉 SpringBoard：这个 App 里的助手已经注入成功（没有这行日志就说明注入没进来）
     SFPostEvent(SFEventWithCode(@"up", SFVideoAuthCode()));
 
     %init(SFAppGroup);
+    %init(SFURLGroup);
 }

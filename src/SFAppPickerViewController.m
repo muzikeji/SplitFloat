@@ -336,35 +336,58 @@ static char kSFHiddenBundleIDKey;
 - (void)textFieldDidBeginEditing:(UITextField *)textField {
     self.didAutoSuspendForKeypad = NO;
 
+    UIWindow *window = self.view.window;
+    UIScene *scene = window.windowScene;
+    SFFileLog(@"搜索框开始编辑：window=%@ scene=%@ state=%ld key=%d",
+              window ? @"有" : @"无",
+              scene ? NSStringFromClass([scene class]) : @"无",
+              (long)(scene ? ((UIWindowScene *)scene).activationState : -1),
+              window.isKeyWindow);
+
+    [self scheduleKeypadAttempt:0];
+}
+
+// 系统键盘只服务「前台且 key」的那个 scene。等不到键盘时按轮次处理：
+// 第 1 轮 —— 重新 makeKey + 重新成为 first responder（有时只是时序问题）；
+// 第 2 轮 —— 把前台 App 挂起，让 SpringBoard 真正回到前台；
+// 第 3 轮 —— 再补一次 makeKey，仍失败就显示提示，让用户自己回桌面。
+- (void)scheduleKeypadAttempt:(NSInteger)attempt {
+    if (self.keyboardVisible) return;
+    if (attempt > 3) {
+        self.keyboardHint.hidden = NO;
+        SFFileLog(@"四轮尝试仍拿不到系统键盘，放弃");
+        return;
+    }
+
     __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+    NSTimeInterval delay = attempt == 0 ? 0.45 : 0.6;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self || self.keyboardVisible || self.didAutoSuspendForKeypad) return;
-        if (![self autoHomeForKeyboardEnabled]) {
-            self.keyboardHint.hidden = NO;
-            return;
+        if (!self || self.keyboardVisible) return;
+
+        if (attempt == 1 && [self autoHomeForKeyboardEnabled] && !self.didAutoSuspendForKeypad) {
+            self.didAutoSuspendForKeypad = YES;
+            SFFileLog(@"搜索框等不到系统键盘，挂起前台 App 让 SpringBoard 拿回键盘");
+            void (*suspend)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "SBSuspendCurrentApplication");
+            if (suspend) {
+                suspend();
+            } else {
+                SFFileLog(@"SBSuspendCurrentApplication 不存在，跳过挂起");
+            }
         }
 
-        self.didAutoSuspendForKeypad = YES;
-        SFFileLog(@"搜索框等不到系统键盘，挂起前台 App 让 SpringBoard 拿回键盘");
-        void (*suspend)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "SBSuspendCurrentApplication");
-        if (suspend) suspend();
+        UIWindow *window = self.view.window;
+        [window makeKeyAndVisible];
+        [self.searchField becomeFirstResponder];
+        [self.searchField reloadInputViews];
 
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) self = weakSelf;
-            if (!self) return;
-            [self.view.window makeKeyAndVisible];
-            [self.searchField becomeFirstResponder];
+        SFFileLog(@"键盘第 %ld 轮重试：scene 状态=%ld key=%d",
+                  (long)attempt + 1,
+                  (long)(window.windowScene ? ((UIWindowScene *)window.windowScene).activationState : -1),
+                  window.isKeyWindow);
 
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                __strong typeof(weakSelf) self = weakSelf;
-                if (!self) return;
-                self.keyboardHint.hidden = self.keyboardVisible;
-            });
-        });
+        [self scheduleKeypadAttempt:attempt + 1];
     });
 }
 
@@ -400,6 +423,7 @@ static char kSFHiddenBundleIDKey;
 }
 
 - (void)handleKeyboardWillShow:(NSNotification *)note {
+    SFFileLog(@"系统键盘已出现，高度=%.0f", [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue].size.height);
     self.keyboardVisible = YES;
     self.keyboardHint.hidden = YES;
     self.bottomBar.hidden = YES;
@@ -412,6 +436,7 @@ static char kSFHiddenBundleIDKey;
 }
 
 - (void)handleKeyboardWillHide:(NSNotification *)note {
+    SFFileLog(@"系统键盘已收起");
     self.keyboardVisible = NO;
     self.bottomBar.hidden = NO;
     UIEdgeInsets inset = self.tableView.contentInset;
