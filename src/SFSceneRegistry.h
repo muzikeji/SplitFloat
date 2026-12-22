@@ -39,6 +39,7 @@
 // 「保活管理」：登记后该 App 的场景不会被系统去激活（这是后台 App 还能出画面的关键）
 + (void)beginManagingBundleIdentifier:(NSString *)bundleIdentifier;
 + (void)broadcastHostedState:(NSString *)bundleIdentifier hosted:(BOOL)hosted;
++ (void)installCameraHelperHeartbeat;
 + (void)endManagingBundleIdentifier:(NSString *)bundleIdentifier;
 + (NSArray<NSString *> *)managedBundleIdentifiers;
 + (BOOL)shouldKeepSceneForeground:(id)scene;

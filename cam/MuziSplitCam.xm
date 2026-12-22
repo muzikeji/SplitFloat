@@ -4,13 +4,15 @@
 //
 //  为什么必须有这个东西：
 //  相机是 iOS 里唯一「被硬性绑定在前台状态」的能力。App 被装进小窗后画面能正常渲染，
-//  但它的 UIApplicationState 会是 Inactive（SpringBoard 才是真正的前台 App），
-//  WeChat 这类 App 在开相机前会自己判一次 applicationState，不在 Active 就直接放弃，
-//  表现就是「点相机没反应 / 黑屏」，而且怎么点都不会有系统授权弹窗。
+//  但它的 UIApplicationState / UISceneActivationState 会是 Inactive（SpringBoard 才是
+//  真正的前台 App），微信这类 App 在开相机前会自己判一次状态，不在活跃态就直接放弃，
+//  表现就是「点相机没反应 / 黑屏」，连系统授权弹窗都不会出现。
 //
-//  这里做两件事：
-//  1. 只有当这个 App 正被 MuziSplit 装在小窗里时，把 applicationState 报成 Active；
-//  2. AVCaptureSession 起不来时自动重试几次（刚被挂上小窗的那一帧经常失败）。
+//  这里做三件事：
+//  1. 只有当这个 App 正被 MuziSplit 装在小窗里时，把 applicationState / activationState
+//     报成活跃态；
+//  2. AVCaptureSession 起不来时退避重试几次（刚挂上小窗那一帧经常失败）；
+//  3. 向 SpringBoard 回一条心跳，方便在小窗日志里确认「助手到底有没有进到这个 App」。
 //
 
 #import <UIKit/UIKit.h>
@@ -19,10 +21,12 @@
 #import <objc/runtime.h>
 
 static NSString *const kSFHostedNote = @"com.muzikeji.splitfloat.hosted";
+static NSString *const kSFAliveNote = @"com.muzikeji.splitfloat.camalive";
 static const void *kSFRetryKey = &kSFRetryKey;
 
 // 当前进程是否正被装在小窗里（由 SpringBoard 通过 darwin 通知告知）
 static BOOL gSFHosted = NO;
+static BOOL gSFReportedActive = NO;
 
 static NSString *SFSelfBundleIdentifier(void) {
     static NSString *identifier;
@@ -31,6 +35,22 @@ static NSString *SFSelfBundleIdentifier(void) {
         identifier = [[NSBundle mainBundle] bundleIdentifier];
     });
     return identifier;
+}
+
+static void SFPostHeartbeat(NSString *what) {
+    NSString *bundle = SFSelfBundleIdentifier();
+    if (bundle.length == 0 || what.length == 0) return;
+    NSDictionary *info = @{ @"bundle": bundle, @"what": what };
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         (__bridge CFNotificationName)kSFAliveNote,
+                                         NULL, (__bridge CFDictionaryRef)info, true);
+}
+
+static BOOL SFIsUIKitProcess(void) {
+    NSString *bundle = SFSelfBundleIdentifier();
+    if (bundle.length == 0) return NO;
+    if ([bundle isEqualToString:@"com.apple.springboard"]) return NO;
+    return YES;
 }
 
 static void SFHostedStateCallback(CFNotificationCenterRef center,
@@ -47,6 +67,7 @@ static void SFHostedStateCallback(CFNotificationCenterRef center,
 
     gSFHosted = [flag isEqualToString:@"1"];
     NSLog(@"[MuziSplitCam] %@ hosted=%d", bundle, gSFHosted);
+    SFPostHeartbeat(gSFHosted ? @"已接管（小窗中）" : @"已退出小窗");
 }
 
 %group SFAppGroup
@@ -55,7 +76,23 @@ static void SFHostedStateCallback(CFNotificationCenterRef center,
 
 // 小窗里的 App 必须对「自己」表现为前台激活，否则相机 / 麦克风这类能力一律被拒
 - (UIApplicationState)applicationState {
-    if (gSFHosted) return UIApplicationStateActive;
+    if (gSFHosted) {
+        if (!gSFReportedActive) {
+            gSFReportedActive = YES;
+            SFPostHeartbeat(@"applicationState 已报 Active");
+        }
+        return UIApplicationStateActive;
+    }
+    return %orig;
+}
+
+%end
+
+%hook UIScene
+
+// 现在不少 App 改看 scene 的激活态来决定能不能开相机
+- (UISceneActivationState)activationState {
+    if (gSFHosted) return UISceneActivationStateForegroundActive;
     return %orig;
 }
 
@@ -72,6 +109,7 @@ static void SFHostedStateCallback(CFNotificationCenterRef center,
     NSInteger attempt = tries.integerValue;
     if (attempt >= 5) return;
     objc_setAssociatedObject(self, kSFRetryKey, @(attempt + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (attempt == 0) SFPostHeartbeat(@"相机启动，准备重试兜底");
 
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
@@ -93,10 +131,7 @@ static void SFHostedStateCallback(CFNotificationCenterRef center,
 %end
 
 %ctor {
-    NSString *identifier = SFSelfBundleIdentifier();
-    // 空 bundle id 是守护进程，SpringBoard 自己也不需要这套
-    if (identifier.length == 0) return;
-    if ([identifier isEqualToString:@"com.apple.springboard"]) return;
+    if (!SFIsUIKitProcess()) return;
 
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                                     NULL,
@@ -104,6 +139,9 @@ static void SFHostedStateCallback(CFNotificationCenterRef center,
                                     (__bridge CFStringRef)kSFHostedNote,
                                     NULL,
                                     CFNotificationSuspensionBehaviorDeliverImmediately);
+
+    // 告诉 SpringBoard：这个 App 里的助手已经注入成功（没有这行日志就说明注入没进来）
+    SFPostHeartbeat(@"助手已注入");
 
     %init(SFAppGroup);
 }

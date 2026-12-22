@@ -239,6 +239,26 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
 
 #pragma mark - 前台广播 / 相机
 
+static void SFCamHelperHeartbeat(CFNotificationCenterRef center, void *observer,
+                                 CFNotificationName name, const void *object,
+                                 CFDictionaryRef userInfo) {
+    NSString *bundle = userInfo ? (__bridge NSString *)CFDictionaryGetValue(userInfo, CFSTR("bundle")) : nil;
+    NSString *what = userInfo ? (__bridge NSString *)CFDictionaryGetValue(userInfo, CFSTR("what")) : nil;
+    SFLog(@"[相机助手] %@ %@", bundle ?: @"?", what ?: @"在线");
+}
+
++ (void)installCameraHelperHeartbeat {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        NULL, SFCamHelperHeartbeat,
+                                        CFSTR("com.muzikeji.splitfloat.camalive"),
+                                        NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        SFLog(@"[相机助手] 已开始监听 App 内助手心跳");
+    });
+}
+
 // 告诉 App 内的相机辅助 dylib：「你现在被装在小窗里」，让它把 applicationState 报成 Active。
 // 相机是唯一被 iOS 硬性绑定在前台状态上的能力，光有画面渲染不够。
 + (void)broadcastHostedState:(NSString *)bundleIdentifier hosted:(BOOL)hosted {
@@ -312,9 +332,14 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
                                                     dispatch_get_main_queue());
     dispatch_source_set_timer(timer, dispatch_walltime(NULL, 0),
                               1.0 * NSEC_PER_SEC, 0.1 * NSEC_PER_SEC);
+    __block NSUInteger tick = 0;
     dispatch_source_set_event_handler(timer, ^{
         id scene = [SFSceneRegistry sceneForBundleIdentifier:bundleIdentifier];
         if (scene) [SFSceneRegistry setScene:scene foreground:YES];
+        // 每 2 秒补发一次：App 是在我们广播之后才加载 dylib 的话，靠这次追上
+        if (++tick % 2 == 0) {
+            [SFSceneRegistry broadcastHostedState:bundleIdentifier hosted:YES];
+        }
     });
     dispatch_resume(timer);
     SFKeepAliveTimers()[bundleIdentifier] = timer;

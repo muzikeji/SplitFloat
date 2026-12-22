@@ -83,6 +83,7 @@
     self.started = YES;
 
     SFLog(@"加载完成，等待 SpringBoard 就绪");
+    [SFSceneRegistry installCameraHelperHeartbeat];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         SFFileLog(@"入口状态：把手=%@ 手势=%@（%@ 指）",
