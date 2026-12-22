@@ -144,6 +144,15 @@ NSString *const SFPreferencesChangedNotification = @"com.muzikeji.splitfloat.pre
     [self setValue:value forKey:key];
 }
 
++ (NSArray *)arrayForKey:(NSString *)key {
+    id value = [self valueForKey:key];
+    return [value isKindOfClass:[NSArray class]] ? value : nil;
+}
+
++ (void)setArray:(NSArray *)value forKey:(NSString *)key {
+    [self setValue:value forKey:key];
+}
+
 + (void)setValue:(id)value forKey:(NSString *)key {
     if (key.length == 0) return;
     NSMutableDictionary *settings = [self settingsDictionary];

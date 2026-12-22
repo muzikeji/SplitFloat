@@ -9,6 +9,7 @@
 @property (nonatomic, strong) UIView *pill;
 @property (nonatomic) CGPoint panStartCenter;
 @property (nonatomic) CGPoint panStartPoint;
+@property (nonatomic) BOOL swipedInward;
 @end
 
 static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
@@ -209,9 +210,24 @@ static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
         case UIGestureRecognizerStateBegan:
             self.panStartCenter = self.center;
             self.panStartPoint = point;
+            self.swipedInward = NO;
             break;
 
         case UIGestureRecognizerStateChanged: {
+            CGFloat dx = point.x - self.panStartPoint.x;
+            CGFloat dy = point.y - self.panStartPoint.y;
+
+            // 从屏幕边缘往屏幕里面滑 → 直接展开面板（把手本身只有几个点宽，纯点击不好按）
+            if (!self.swipedInward && dx < -28.0 && fabs(dy) < 30.0) {
+                self.swipedInward = YES;
+                [UIView animateWithDuration:0.12 animations:^{
+                    self.alpha = 0.9;
+                }];
+                [[SFWindowManager sharedInstance] summonAppPicker];
+                break;
+            }
+            if (self.swipedInward) break;
+
             CGFloat screenHeight = SFScreenBounds().size.height;
             CGPoint center = self.panStartCenter;
             center.y += point.y - self.panStartPoint.y;
@@ -225,8 +241,10 @@ static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
         case UIGestureRecognizerStateEnded:
         case UIGestureRecognizerStateCancelled: {
             // 花括号不能省：case 里出现强捕获 block 时，跳过声明会导致编译错误
+            self.swipedInward = NO;
             [UIView animateWithDuration:0.25 animations:^{
-                self.alpha = SFEdgeHandleAlpha;
+                self.alpha = [SFPreferences floatForKey:@"SFEdgeHandleAlpha"
+                                               fallback:SFEdgeHandleAlpha];
             }];
             break;
         }

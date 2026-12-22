@@ -97,6 +97,14 @@ static void SFHostedStateCallback(CFNotificationCenterRef center,
     gSFHosted = hosted;
     NSLog(@"[MuziSplitCam] %@ hosted=%d", bundle, gSFHosted);
     SFPostEvent(hosted ? SFEventWithCode(@"on", SFVideoAuthCode()) : @"off");
+    if (hosted) {
+        // 通知中心被我们拦着，这里手动补一条「已激活」，App 内部状态机才进入前台分支
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[NSNotificationCenter defaultCenter]
+                postNotificationName:@"UIApplicationDidBecomeActiveNotification"
+                              object:nil];
+        });
+    }
 }
 
 // 相机在系统层面被打断/报错时，把原因回传 SpringBoard —— 这是判断
@@ -147,6 +155,12 @@ static void SFInstallCameraObservers(void) {
     return %orig;
 }
 
+// 有些库不看 applicationState，而看这个私有方法
+- (BOOL)_isRunningInBackground {
+    if (gSFHosted) return NO;
+    return %orig;
+}
+
 %end
 
 %hook UIScene
@@ -155,6 +169,40 @@ static void SFInstallCameraObservers(void) {
 - (UISceneActivationState)activationState {
     if (gSFHosted) return UISceneActivationStateForegroundActive;
     return %orig;
+}
+
+// 私有判活接口，部分系统组件 / 第三方库会看它们
+- (BOOL)_isActive {
+    if (gSFHosted) return YES;
+    return %orig;
+}
+
+- (BOOL)_isForeground {
+    if (gSFHosted) return YES;
+    return %orig;
+}
+
+%end
+
+// App 内部状态机是被「你退到后台了」这类通知驱动的：小窗托管期间把这些通知截下来，
+// 否则 App 一边被告知进入后台，一边又被告知前台，相机就会自己关掉。
+// 注意 DidBecomeActive 要放行 —— 托管开始时我们靠它把 App 推回前台分支。
+static BOOL SFIsBackgroundNote(NSString *name) {
+    return [name isEqualToString:@"UIApplicationWillResignActiveNotification"] ||
+           [name isEqualToString:@"UIApplicationDidEnterBackgroundNotification"] ||
+           [name isEqualToString:@"UIApplicationWillEnterForegroundNotification"];
+}
+
+%hook NSNotificationCenter
+
+- (void)postNotificationName:(NSNotificationName)name object:(id)object userInfo:(NSDictionary *)userInfo {
+    if (gSFHosted && SFIsBackgroundNote(name)) return;
+    %orig;
+}
+
+- (void)postNotificationName:(NSNotificationName)name object:(id)object {
+    if (gSFHosted && SFIsBackgroundNote(name)) return;
+    %orig;
 }
 
 %end
@@ -175,7 +223,6 @@ static void SFInstallCameraObservers(void) {
     if (attempt == 6) {
         // 已经不是「第一帧还没准备好」了：重试到底也起不来，让 SpringBoard 切回原生全屏
         SFPostEvent(SFEventWithCode(@"sf", attempt + 1));
-        SFPostEvent(@"needfull");
         return;
     }
     if (attempt == 0 || attempt == 3) {

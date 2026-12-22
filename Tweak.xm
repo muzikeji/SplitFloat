@@ -242,6 +242,126 @@ static NSString *SFBundleIdentifierForIconView(SBIconView *iconView) {
 
 %end
 
+
+// ============================================================
+// URL Schemes 唤起 → 一律走浮窗启动
+// 微信里点链接、Safari 跳 App、快捷指令打开 xxx:// 都会经过 SpringBoard 的
+// FBSystemService。这里识别「这次打开是不是带 URL」，是的话不开原生全屏，
+// 直接开成小窗；App 已经在跑就复用它的 scene。
+// ============================================================
+static NSString *SFFindURLInObject(id object, NSInteger depth) {
+    if (!object || depth > 4) return nil;
+    if ([object isKindOfClass:[NSURL class]]) {
+        NSString *string = [(NSURL *)object absoluteString];
+        return string.length > 0 ? string : nil;
+    }
+    if ([object isKindOfClass:[NSString class]]) {
+        NSString *string = (NSString *)object;
+        NSRange range = [string rangeOfString:@"://"];
+        // 只认「协议://…」这种形状，顺便排除掉一堆无关的长字符串
+        if (range.location != NSNotFound && range.location > 0 && range.location < 24) return string;
+        return nil;
+    }
+    if ([object isKindOfClass:[NSDictionary class]]) {
+        for (id value in [(NSDictionary *)object allValues]) {
+            NSString *found = SFFindURLInObject(value, depth + 1);
+            if (found) return found;
+        }
+        return nil;
+    }
+    if ([object isKindOfClass:[NSArray class]]) {
+        for (id value in (NSArray *)object) {
+            NSString *found = SFFindURLInObject(value, depth + 1);
+            if (found) return found;
+        }
+    }
+    return nil;
+}
+
+static NSString *SFBundleIdentifierOfApplication(id application) {
+    if (!application) return nil;
+    @try {
+        if ([application respondsToSelector:@selector(bundleIdentifier)]) {
+            id value = [application valueForKey:@"bundleIdentifier"];
+            if ([value isKindOfClass:[NSString class]]) return value;
+        }
+        id proxy = nil;
+        @try { proxy = [application valueForKey:@"appProxy"]; } @catch (NSException *e) { proxy = nil; }
+        id value = [proxy valueForKey:@"bundleIdentifier"];
+        if ([value isKindOfClass:[NSString class]]) return value;
+    } @catch (NSException *e) {
+    }
+    return nil;
+}
+
+%group SFURLGroup
+
+%hook FBSystemService
+
+- (void)openApplication:(id)application withOptions:(id)options completion:(id)completion {
+    if ([SFPreferences boolForKey:@"SFURLSchemeFloating" fallback:YES]) {
+        NSString *url = SFFindURLInObject(options, 0);
+        NSString *bundleIdentifier = SFBundleIdentifierOfApplication(application);
+        if (url.length && bundleIdentifier.length &&
+            ![bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
+            SFFileLog(@"URL 唤起 %@（%@），改为浮窗启动", bundleIdentifier, url);
+            __block NSString *target = bundleIdentifier;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [[SFWindowManager sharedInstance] openFloatingForBundleIdentifier:target];
+            });
+            if (completion) {
+                void (^done)(id, id) = completion;
+                done(nil, nil);
+            }
+            return;
+        }
+    }
+    %orig;
+}
+
+- (void)openURL:(id)url withOptions:(id)options completion:(id)completion {
+    if ([SFPreferences boolForKey:@"SFURLSchemeFloating" fallback:YES]) {
+        NSString *string = SFFindURLInObject(url, 0);
+        if (string.length) {
+            Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+            id proxy = nil;
+            @try {
+                SEL sel = NSSelectorFromString(@"defaultWorkspace");
+                id ws = nil;
+                if ([workspaceClass respondsToSelector:sel]) {
+                    ws = ((id (*)(id, SEL))objc_msgSend)((id)workspaceClass, sel);
+                }
+                SEL lookup = NSSelectorFromString(@"applicationForOpeningURL:");
+                if (ws && [ws respondsToSelector:lookup]) {
+                    proxy = ((id (*)(id, SEL, id))objc_msgSend)(ws, lookup,
+                                                               [NSURL URLWithString:string]);
+                }
+            } @catch (NSException *e) {
+                proxy = nil;
+            }
+            NSString *bundleIdentifier = nil;
+            @try { bundleIdentifier = [proxy valueForKey:@"bundleIdentifier"]; } @catch (NSException *e) {}
+            if (bundleIdentifier.length) {
+                SFFileLog(@"URL 唤起 %@（%@），改为浮窗启动", bundleIdentifier, string);
+                __block NSString *target = bundleIdentifier;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [[SFWindowManager sharedInstance] openFloatingForBundleIdentifier:target];
+                });
+                if (completion) {
+                    void (^done)(id, id) = completion;
+                    done(nil, nil);
+                }
+                return;
+            }
+        }
+    }
+    %orig;
+}
+
+%end
+
+%end
+
 %ctor {
     @autoreleasepool {
         SFWriteHeartbeat();
@@ -249,6 +369,7 @@ static NSString *SFBundleIdentifierForIconView(SBIconView *iconView) {
         // 保活 hook 必须装上：它只对被登记进 SFSceneRegistry 的 App 生效，
         // 平时完全不干预系统；不装的话小窗里的 App 一退后台图层就被拆，永远是黑屏。
         %init(SFKeepAliveGroup);
+        %init(SFURLGroup);
         [SFSceneRegistry markHooksInstalled];
         SFFileLog(@"已安装场景保活 hook（仅对已登记 App 生效）");
         SFLog(@"SplitFloat 3.0.0 注入 SpringBoard");

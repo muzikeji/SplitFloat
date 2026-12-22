@@ -13,7 +13,7 @@
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 @end
 
-static NSString *const kSFVersion = @"3.6.3";
+static NSString *const kSFVersion = @"3.7.0";
 
 // 在设置里直接做自检：设置面板本身能加载（说明 bundle 没问题），
 // 那就让它替我们去查「插件本体到底有没有被 SpringBoard 加载」。
@@ -304,9 +304,17 @@ static void SFRespring(void) {
                                    titles:@[@"两指", @"三指", @"四指"]
                                  fallback:@3]];
         [specs addObject:[self switchRow:@"图标长按「悬浮启动」" key:@"SFEnableIconMenu" fallback:YES]];
+        [specs addObject:[self switchRow:@"URL Schemes 唤起也走浮窗" key:@"SFURLSchemeFloating" fallback:YES]];
+        [specs addObject:[self switchRow:@"搜索框点不动时自动回桌面调键盘"
+                                    key:@"SFPickerAutoHomeForKeyboard" fallback:YES]];
         [specs addObject:[self infoRow:@"ⓘ 关于唤出"
                                   text:@"把手和手势至少留一个：把手关掉时会缩成一个几乎看不见的小点，仍可点开。\n\n"
-                                       @"把手可以上下拖动换位置，透明度越低越不碍眼；颜色改的是把手本体、描边和箭头。\n\n"
+                                       @"把手可以上下拖动换位置，往屏幕里面一划就直接打开 App 面板；"
+                                       @"透明度越低越不碍眼；颜色改的是把手本体、描边和箭头。\n\n"
+                                       @"「URL Schemes 唤起也走浮窗」：别的 App 里点链接跳到微信 / 淘宝这类，"
+                                       @"不再全屏打开，而是直接开成小窗。\n\n"
+                                       @"面板里点搜索框如果等不到系统键盘（前台 App 占着键盘），"
+                                       @"会自动把那个 App 挂起一下、把键盘让出来，面板是全屏的，看不出跳转。\n\n"
                                        @"多指双击在桌面上生效：几根手指同时轻点屏幕即打开 App 面板。\n\n"
                                        @"「图标长按悬浮启动」打开后，桌面长按任意 App 图标，菜单里会多一项，点一下直接开小窗。"]];
 
@@ -333,7 +341,8 @@ static void SFRespring(void) {
                                        @"「小窗压过一切」默认关。关着的时候，相机 / 麦克风 / 相册的「允许访问」"
                                        @"弹窗才能压在小窗上面被点掉；开着会把小窗顶到系统弹窗之上，"
                                        @"代价是这类授权弹窗被小窗遮住，点了相机像没反应。\n\n"
-                                       @"超过数量上限时会自动收起最早打开的那个。"]];
+                                       @"超过数量上限时会自动收起最早打开的那个。\n\n"
+                                       @"面板里长按任意 App 可以「收藏」，收藏的 App 置顶单独一组显示。"]];
 
         // ---- 分组 4：缩小图标 ----
         [specs addObject:[self group:@"缩小图标" footer:nil]];

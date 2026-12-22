@@ -291,23 +291,12 @@ static void SFCamEventCallback(CFNotificationCenterRef center, void *observer,
     } else if ([event isEqualToString:@"sp"]) {
         readable = @"相机停止出流";
     } else if ([event isEqualToString:@"needfull"]) {
-        readable = @"相机在小窗里起不来，切回原生全屏";
+        // 用户明确否决「相机失败就切原生全屏」这条路线，这里只留一条诊断记录
+        readable = @"相机在小窗里起不来（不自动全屏，等用户手动放大）";
     }
 
     SFFileLog(@"[相机助手] %@ %@", bundle, readable);
 
-    // 小窗里相机被系统拦死时，这个窗口留着也只是黑屏：直接把 App 切回原生全屏，
-    // 用户至少能正常扫码。
-    if ([event isEqualToString:@"needfull"]) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            id manager = ((id (*)(id, SEL))objc_msgSend)((id)NSClassFromString(@"SFWindowManager"),
-                                                         @selector(sharedInstance));
-            SEL sel = NSSelectorFromString(@"expandToNativeForBundleIdentifier:");
-            if (manager && [manager respondsToSelector:sel]) {
-                ((void (*)(id, SEL, id))objc_msgSend)(manager, sel, bundle);
-            }
-        });
-    }
 }
 
 + (void)installCameraHelperHeartbeat {

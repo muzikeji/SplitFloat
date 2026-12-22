@@ -7,6 +7,9 @@
 #import "SFSceneRegistry.h"
 #import "SFWindowManager.h"
 #import "SFMinimizedIconWindow.h"
+#import "SFPreferences.h"
+#import <dlfcn.h>
+#import "SFDiagnostics.h"
 
 static NSString *const SFAppCellIdentifier = @"SFAppCell";
 static char kSFHiddenBundleIDKey;
@@ -81,6 +84,8 @@ static char kSFHiddenBundleIDKey;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, UIImage *> *iconCache;
 @property (nonatomic, strong) UIScrollView *hiddenStrip;   // 顶部：自动收纳起来的小窗
 @property (nonatomic, assign) BOOL hasHiddenStrip;
+@property (nonatomic, strong) NSArray<SFAppInfo *> *favoriteApps;   // 收藏（置顶显示）
+@property (nonatomic, assign) BOOL didAutoSuspendForKeypad;
 
 - (void)buildBottomBar;
 - (void)handleDiagnostics;
@@ -107,10 +112,67 @@ static char kSFHiddenBundleIDKey;
         dispatch_async(dispatch_get_main_queue(), ^{
             self.allApps = apps;
             self.filteredApps = apps;
+            [self reloadFavorites];
             [self.tableView reloadData];
             SFLog(@"可小窗 App 共 %lu 个", (unsigned long)apps.count);
         });
     });
+}
+
+#pragma mark - 收藏
+
+- (NSString *)favoriteKey {
+    return @"SFFavoriteBundleIDs";
+}
+
+- (void)reloadFavorites {
+    NSArray *saved = [SFPreferences arrayForKey:[self favoriteKey]] ?: @[];
+    NSMutableArray<SFAppInfo *> *result = [NSMutableArray array];
+    for (NSString *bundleIdentifier in saved) {
+        if (![bundleIdentifier isKindOfClass:[NSString class]]) continue;
+        for (SFAppInfo *info in self.allApps) {
+            if ([info.bundleIdentifier isEqualToString:bundleIdentifier]) {
+                [result addObject:info];
+                break;
+            }
+        }
+    }
+    self.favoriteApps = result;
+}
+
+- (BOOL)isFavorite:(SFAppInfo *)info {
+    for (SFAppInfo *favorite in self.favoriteApps) {
+        if ([favorite.bundleIdentifier isEqualToString:info.bundleIdentifier]) return YES;
+    }
+    return NO;
+}
+
+- (void)toggleFavorite:(SFAppInfo *)info {
+    NSMutableArray *saved = [[SFPreferences arrayForKey:[self favoriteKey]] ?: @[] mutableCopy];
+    NSString *bundleIdentifier = info.bundleIdentifier;
+    if ([saved containsObject:bundleIdentifier]) {
+        [saved removeObject:bundleIdentifier];
+    } else {
+        [saved insertObject:bundleIdentifier atIndex:0];
+    }
+    [SFPreferences setArray:saved forKey:[self favoriteKey]];
+    [self reloadFavorites];
+    [self.tableView reloadData];
+    SFLog(@"收藏 %@ -> %@", bundleIdentifier,
+          [saved containsObject:bundleIdentifier] ? @"已加" : @"已移除");
+}
+
+- (SFAppInfo *)infoAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section == 0 && self.query.length == 0 && self.favoriteApps.count > 0) {
+        if (indexPath.row >= (NSInteger)self.favoriteApps.count) return nil;
+        return self.favoriteApps[indexPath.row];
+    }
+    if (indexPath.row >= (NSInteger)self.filteredApps.count) return nil;
+    return self.filteredApps[indexPath.row];
+}
+
+- (BOOL)showsFavoriteSection {
+    return self.query.length == 0 && self.favoriteApps.count > 0;
 }
 
 - (void)buildBackground {
@@ -264,16 +326,77 @@ static char kSFHiddenBundleIDKey;
     return YES;
 }
 
+- (BOOL)autoHomeForKeyboardEnabled {
+    return [SFPreferences boolForKey:@"SFPickerAutoHomeForKeyboard" fallback:YES];
+}
+
+// 系统键盘只服务「前台 scene」。SpringBoard 头顶压着一个全屏 App 时，
+// 我们的输入框永远等不到键盘。这里先等 0.5s，还是没键盘就把那个前台 App 挂起
+// （面板是全屏的，用户看不出跳转），SpringBoard 变成前台后系统键盘立刻就能用。
 - (void)textFieldDidBeginEditing:(UITextField *)textField {
-    // 系统键盘只服务前台 scene：App 在前台时这里会一直等不到键盘，
-    // 与其让用户以为卡死，不如把原因和替代方式直接写出来。
+    self.didAutoSuspendForKeypad = NO;
+
     __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        self.keyboardHint.hidden = self.keyboardVisible;
+        if (!self || self.keyboardVisible || self.didAutoSuspendForKeypad) return;
+        if (![self autoHomeForKeyboardEnabled]) {
+            self.keyboardHint.hidden = NO;
+            return;
+        }
+
+        self.didAutoSuspendForKeypad = YES;
+        SFFileLog(@"搜索框等不到系统键盘，挂起前台 App 让 SpringBoard 拿回键盘");
+        void (*suspend)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "SBSuspendCurrentApplication");
+        if (suspend) suspend();
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) return;
+            [self.view.window makeKeyAndVisible];
+            [self.searchField becomeFirstResponder];
+
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) self = weakSelf;
+                if (!self) return;
+                self.keyboardHint.hidden = self.keyboardVisible;
+            });
+        });
     });
+}
+
+- (void)handleRowLongPress:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    CGPoint point = [gesture locationInView:self.tableView];
+    NSIndexPath *indexPath = [self.tableView indexPathForRowAtPoint:point];
+    SFAppInfo *info = indexPath ? [self infoAtIndexPath:indexPath] : nil;
+    if (!info) return;
+
+    BOOL favorite = [self isFavorite:info];
+    UIAlertController *sheet =
+        [UIAlertController alertControllerWithTitle:info.displayName
+                                            message:info.bundleIdentifier
+                                     preferredStyle:UIAlertControllerStyleActionSheet];
+    NSString *title = favorite ? @"取消收藏（不再置顶）" : @"收藏（置顶显示）";
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:title
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        __strong typeof(weakSelf) self = weakSelf;
+        [self toggleFavorite:info];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消"
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    if (sheet.popoverPresentationController) {
+        sheet.popoverPresentationController.sourceView = self.view;
+        sheet.popoverPresentationController.sourceRect =
+            CGRectMake(point.x, point.y, 1, 1);
+    }
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)handleKeyboardWillShow:(NSNotification *)note {
@@ -365,6 +488,11 @@ static char kSFHiddenBundleIDKey;
     _tableView.rowHeight = 60;
     _tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     [_tableView registerClass:[SFAppCell class] forCellReuseIdentifier:SFAppCellIdentifier];
+
+    UILongPressGestureRecognizer *longPress =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleRowLongPress:)];
+    longPress.minimumPressDuration = 0.45;
+    [_tableView addGestureRecognizer:longPress];
     [self.view addSubview:_tableView];
 }
 
@@ -381,13 +509,33 @@ static char kSFHiddenBundleIDKey;
 
 #pragma mark - UITableView
 
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return [self showsFavoriteSection] ? 2 : 1;
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if ([self showsFavoriteSection] && section == 0) return self.favoriteApps.count;
     return self.filteredApps.count;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    return [self showsFavoriteSection] ? 26.0 : 0.0;
+}
+
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    if (![self showsFavoriteSection]) return nil;
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(20, 0,
+                                                               tableView.bounds.size.width - 40, 26)];
+    label.text = section == 0 ? @"收藏（置顶）" : @"全部 App";
+    label.textColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+    label.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
+    return label;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     SFAppCell *cell = [tableView dequeueReusableCellWithIdentifier:SFAppCellIdentifier forIndexPath:indexPath];
-    SFAppInfo *info = self.filteredApps[indexPath.row];
+    SFAppInfo *info = [self infoAtIndexPath:indexPath];
+    if (!info) return cell;
 
     cell.nameLabel.text = info.displayName;
     cell.identifierLabel.text = info.bundleIdentifier;
@@ -417,8 +565,8 @@ static char kSFHiddenBundleIDKey;
 // 手指按到某一行就先预热那个 App，抬起手才算点中 —— 又是一段白赚的启动时间
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [self.searchField resignFirstResponder];
-    if (indexPath.row >= (NSInteger)self.filteredApps.count) return;
-    SFAppInfo *info = self.filteredApps[indexPath.row];
+    SFAppInfo *info = [self infoAtIndexPath:indexPath];
+    if (!info) return;
     [SFAppListProvider rememberBundleIdentifier:info.bundleIdentifier];
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (self.onSelect) self.onSelect(info);
@@ -429,9 +577,8 @@ static char kSFHiddenBundleIDKey;
 }
 
 - (void)tableView:(UITableView *)tableView didHighlightRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.row < (NSInteger)self.filteredApps.count) {
-        [SFSceneRegistry prewarmBundleIdentifier:self.filteredApps[indexPath.row].bundleIdentifier];
-    }
+    SFAppInfo *info = [self infoAtIndexPath:indexPath];
+    if (info) [SFSceneRegistry prewarmBundleIdentifier:info.bundleIdentifier];
 }
 
 @end

@@ -18,6 +18,8 @@ extern NSString *const SFPreferencesChangedNotification;   // darwin notificatio
 + (void)setString:(NSString *)value forKey:(NSString *)key;
 + (NSDictionary *)dictionaryForKey:(NSString *)key;
 + (void)setDictionary:(NSDictionary *)value forKey:(NSString *)key;
++ (NSArray *)arrayForKey:(NSString *)key;
++ (void)setArray:(NSArray *)value forKey:(NSString *)key;
 
 + (void)setBool:(BOOL)value forKey:(NSString *)key;
 + (void)setFloat:(CGFloat)value forKey:(NSString *)key;
