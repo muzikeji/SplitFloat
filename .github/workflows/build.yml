@@ -9,8 +9,8 @@ on:
 
 jobs:
   build:
-    name: Theos build
-    runs-on: macos-15
+    name: Theos build (Linux)
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
@@ -18,34 +18,87 @@ jobs:
         with:
           submodules: true
 
-      - name: Cache key
+      - name: Install deps
         run: |
-          echo upstream_heads=`git ls-remote https://github.com/roothide/theos | head -n 1 | cut -f 1`-`git ls-remote https://github.com/theos/sdks | head -n 1 | cut -f 1` >> $GITHUB_ENV
+          sudo apt-get update
+          sudo apt-get install -y clang-15 lld-15 make git curl xz-utils fakeroot dpkg-dev libssl-dev zlib1g-dev
+          sudo ln -sf /usr/bin/llvm-strip-15 /usr/local/bin/llvm-strip
+          sudo ln -sf /usr/bin/llvm-lipo-15 /usr/local/bin/llvm-lipo
 
-      - name: Restore Theos
+      - name: Install ldid
+        run: |
+          curl -sL -o /tmp/ldid https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64
+          chmod +x /tmp/ldid
+          sudo mv /tmp/ldid /usr/local/bin/ldid
+          ldid -v | head -1
+
+      - name: Cache Theos + SDK
         id: cache
         uses: actions/cache@v4
         with:
-          path: ${{ github.workspace }}/theos
-          key: ${{ runner.os }}-${{ env.upstream_heads }}
+          path: |
+            ${{ github.workspace }}/theos
+            /tmp/sdks/iPhoneOS16.5.sdk
+          key: theos-roothide-linux-v2
 
-      - name: Prepare Theos
-        uses: Sini921/theos-action@main
-
-      - name: Setup GNU Make
+      - name: Fetch Theos
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          brew install make ldid xz || true
-          echo "$(brew --prefix)/opt/make/libexec/gnubin" >> $GITHUB_PATH
+          git clone --recursive --depth 1 https://github.com/roothide/theos "$GITHUB_WORKSPACE/theos"
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks /tmp/sdks
+          cd /tmp/sdks && git sparse-checkout set iPhoneOS16.5.sdk
+
+      - name: Prepare toolchain
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/theos/sdks"
+          cp -R /tmp/sdks/iPhoneOS16.5.sdk "$GITHUB_WORKSPACE/theos/sdks/" || true
+
+          BIN="$GITHUB_WORKSPACE/theos/toolchain/linux/iphone/bin"
+          mkdir -p "$BIN"
+
+          # clang 包装：链接走 ld64.lld，并补 -platform_version（ld64.lld 不认 -ios_version_min）
+          cat > "$BIN/clang" <<'EOF'
+          #!/bin/sh
+          exec /usr/bin/clang-15 -fuse-ld=/usr/lib/llvm-15/bin/ld64.lld -Wno-unused-command-line-argument -Wl,-platform_version,ios,15.0,15.0 "$@"
+          EOF
+          sed 's|/usr/bin/clang-15 |/usr/bin/clang++-15 |' "$BIN/clang" > "$BIN/clang++"
+
+          # lipo 包装：ld64.lld 不写 arm64e 的 cpusubtype，合并前补上，否则 arm64/arm64e 无法 fat 合并
+          cat > "$BIN/lipo" <<'EOF'
+          #!/bin/bash
+          for a in "$@"; do
+            if [ -f "$a" ] && [[ "$a" == *"/arm64e/"* ]]; then
+              python3 - "$a" <<'PY'
+          import sys, struct
+          p = sys.argv[1]
+          d = bytearray(open(p, 'rb').read())
+          if len(d) > 16 and struct.unpack('<I', d[:4])[0] == 0xfeedfacf:
+              if struct.unpack('<I', d[8:12])[0] != 0x80000002:
+                  struct.pack_into('<I', d, 8, 0x80000002)
+                  open(p, 'wb').write(d)
+          PY
+            fi
+          done
+          exec /usr/bin/llvm-lipo-15 "$@"
+          EOF
+
+          chmod +x "$BIN/clang" "$BIN/clang++" "$BIN/lipo"
+          ln -sf /usr/bin/llvm-strip-15 "$BIN/strip"
+          ln -sf /usr/local/bin/ldid "$BIN/ldid"
+          ls -l "$BIN"
 
       - name: Build roothide package
+        env:
+          THEOS: ${{ github.workspace }}/theos
         run: |
           make clean
-          make package THEOS_PACKAGE_SCHEME=roothide FINALPACKAGE=1 -j$(sysctl -n hw.ncpu)
+          make package THEOS_PACKAGE_SCHEME=roothide FINALPACKAGE=1 -j$(nproc)
           mv packages/*.deb "packages/SplitFloat-roothide-${GITHUB_SHA::7}.deb"
 
       - name: Inspect
         run: |
           ls -lh packages
+          dpkg-deb -f packages/*.deb Package Version Architecture
           shasum -a 256 packages/*.deb
 
       - name: Upload deb
