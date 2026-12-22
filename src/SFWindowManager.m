@@ -1,5 +1,6 @@
 #import "SFWindowManager.h"
 #import "SFDiagnostics.h"
+#import "SFCameraGrant.h"
 #import "SFFloatingWindow.h"
 #import "SFMinimizedIconWindow.h"
 #import "SFEdgeHandleWindow.h"
@@ -85,6 +86,8 @@
     SFLog(@"加载完成，等待 SpringBoard 就绪");
     [SFSceneRegistry installCameraHelperHeartbeat];
     [SFSceneRegistry broadcastURLInterceptState];
+    // 插件重启时先把牌子清掉，避免上一次的授权残留
+    SFCameraGrantSet(nil);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         SFFileLog(@"入口状态：把手=%@ 手势=%@（%@ 指）",
@@ -652,6 +655,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         [self.openOrder removeObject:identifier];
         [self removeMinimizedIconForBundleIdentifier:identifier];
         [self restack];
+        [self refreshCameraGrant];
         if ([SFPreferences boolForKey:@"SFKillAppOnClose" fallback:NO]) {
             [SFSceneRegistry terminateBundleIdentifier:identifier];
         }
@@ -687,6 +691,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 
     [window present];
     [self restack];
+    [self refreshCameraGrant];
 
     SFLog(@"打开小窗 %@（当前 %lu 个）", bundleIdentifier, (unsigned long)self.windows.count);
 }
@@ -734,6 +739,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     self.minimizedIcons[bundleIdentifier] = icon;
     [icon present];
     [self layoutMinimizedIcons];
+    [self refreshCameraGrant];
     SFLog(@"%@ 已缩成角落图标", bundleIdentifier);
 }
 
@@ -749,6 +755,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     if (!window) return;
     [window showFromMinimize];
     [self restack];
+    [self refreshCameraGrant];
 }
 
 - (void)removeMinimizedIconForBundleIdentifier:(NSString *)bundleIdentifier {
@@ -798,6 +805,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     [self.windows removeObjectForKey:bundleIdentifier];
     [self.openOrder removeObject:bundleIdentifier];
     [self restack];
+    [self refreshCameraGrant];
 }
 
 - (void)closeAllFloatingWindows {
@@ -810,6 +818,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     [self.minimizedIcons removeAllObjects];
     [self.windows removeAllObjects];
     [self.openOrder removeAllObjects];
+    [self refreshCameraGrant];
 }
 
 - (UIWindowLevel)stackBaseLevel {
@@ -832,11 +841,29 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     // 即使已经在 openOrder 末尾也照着重排一次：窗口自己 becomeKeyWindow 时会把
     // windowLevel 往上顶（highest+1），不重排就会和 openOrder 脱节，出现「点了不动」。
     [self restack];
+    [self refreshCameraGrant];
 
     if (!alreadyTop) {
         // 缩小图标也要跟着换个槽位，视觉顺序才和 z 序一致
         [self layoutMinimizedIcons];
     }
+}
+
+- (void)refreshCameraGrant {
+    // 相机守护进程只肯给「一个」App 开后门，所以选最上层、没被缩成图标的那个：
+    // 用户看得见谁，就等于谁在用相机。
+    NSString *target = nil;
+    for (NSString *bundleIdentifier in [self.openOrder reverseObjectEnumerator]) {
+        SFFloatingWindow *window = self.windows[bundleIdentifier];
+        if (!window) continue;
+        if (window.minimized) continue;
+        if (self.minimizedIcons[bundleIdentifier]) continue;
+        target = bundleIdentifier;
+        break;
+    }
+
+    SFCameraGrantSet(target);
+    SFFileLog(@"相机前台授权 -> %@", target ?: @"（无）");
 }
 
 - (void)restack {

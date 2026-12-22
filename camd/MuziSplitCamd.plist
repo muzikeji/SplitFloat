@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Filter</key>
+	<dict>
+		<!-- 相机能不能起由相机守护进程判定，所以只注入这两个可执行文件 -->
+		<key>Executables</key>
+		<array>
+			<string>mediaserverd</string>
+			<string>cameracaptured</string>
+		</array>
+	</dict>
+</dict>
+</plist>

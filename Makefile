@@ -42,7 +42,7 @@ SplitFloat_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore
 SplitFloat_LDFLAGS = -undefined dynamic_lookup
 
 
-SUBPROJECTS += prefs cam
+SUBPROJECTS += prefs cam camd
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 include $(THEOS_MAKE_PATH)/aggregate.mk
