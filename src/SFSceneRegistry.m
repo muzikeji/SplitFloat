@@ -3,6 +3,11 @@
 #import "SFConfig.h"
 #import "SFDiagnostics.h"
 
+@interface SFSceneRegistry (SFCamEvents)
++ (void)registerCamEventsForBundle:(NSString *)bundleIdentifier;
++ (NSArray<NSString *> *)camEventNames;
+@end
+
 // 图层容器可能给的是数组、集合、字典或自定义容器；一律归一化成数组
 static NSArray *SFAsLayerArray(id object) {
     if (!object) return nil;
@@ -240,16 +245,60 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
 
 #pragma mark - 前台广播 / 相机
 
-static void SFCamHelperHeartbeat(CFNotificationCenterRef center, void *observer,
-                                 CFNotificationName name, const void *object,
-                                 CFDictionaryRef userInfo) {
-    NSString *bundle = userInfo ? (__bridge NSString *)CFDictionaryGetValue(userInfo, CFSTR("bundle")) : nil;
-    NSString *what = userInfo ? (__bridge NSString *)CFDictionaryGetValue(userInfo, CFSTR("what")) : nil;
-    SFFileLog(@"[相机助手] %@ %@", bundle ?: @"?", what ?: @"在线");
+// 来自 App 内相机助手的消息。⚠️ Darwin 通知只传名字，userInfo 跨进程是空的，
+// 所以 bundle 和事件都编码在名字里：com.muzikeji.splitfloat.cam.<event>.<bundle>
+static void SFCamEventCallback(CFNotificationCenterRef center, void *observer,
+                               CFNotificationName name, const void *object,
+                               CFDictionaryRef userInfo) {
+    NSString *raw = (__bridge NSString *)name;
+    static NSString *const prefix = @"com.muzikeji.splitfloat.cam.";
+    if (![raw hasPrefix:prefix]) return;
 
-    // 小窗里相机被系统拦死：这个窗口再留着也只是黑屏，直接把 App 切回原生全屏，
-    // 用户至少能正常扫码（不这样做的话他只能看着一块黑的预览框）。
-    if (bundle.length && [what containsString:@"相机需要全屏"]) {
+    NSString *rest = [raw substringFromIndex:prefix.length];
+    NSRange dot = [rest rangeOfString:@"."];
+    if (dot.location == NSNotFound) return;
+
+    NSString *event = [rest substringToIndex:dot.location];
+    NSString *bundle = [rest substringFromIndex:dot.location + 1];
+    if (bundle.length == 0) return;
+
+    NSString *readable = event;
+    if ([event hasPrefix:@"up"]) {
+        readable = [NSString stringWithFormat:@"助手已注入（相机权限 #%@）",
+                    [event substringFromIndex:2]];
+        // App 冷启动时托管通知早就发过了，它现在才起来 —— 立刻补一条状态回去
+        if ([SFManagedIDs() containsObject:bundle]) {
+            [SFSceneRegistry broadcastHostedState:bundle hosted:YES];
+        }
+    } else if ([event hasPrefix:@"on"]) {
+        readable = [NSString stringWithFormat:@"助手已接管，把小窗里的 App 报成前台活跃（相机权限 #%@）",
+                    [event substringFromIndex:2]];
+    } else if ([event isEqualToString:@"off"]) {
+        readable = @"助手已退出小窗托管";
+    } else if ([event isEqualToString:@"act"]) {
+        readable = @"applicationState 已报 Active";
+    } else if ([event hasPrefix:@"sf"]) {
+        readable = [NSString stringWithFormat:@"相机启动失败，第 %@ 次重试",
+                    [event substringFromIndex:2]];
+    } else if ([event hasPrefix:@"ir"]) {
+        readable = [NSString stringWithFormat:@"相机被系统打断，reason=%@",
+                    [event substringFromIndex:2]];
+    } else if ([event hasPrefix:@"re"]) {
+        readable = [NSString stringWithFormat:@"相机运行报错，code=%@",
+                    [event substringFromIndex:2]];
+    } else if ([event isEqualToString:@"st"]) {
+        readable = @"相机已开始出流";
+    } else if ([event isEqualToString:@"sp"]) {
+        readable = @"相机停止出流";
+    } else if ([event isEqualToString:@"needfull"]) {
+        readable = @"相机在小窗里起不来，切回原生全屏";
+    }
+
+    SFFileLog(@"[相机助手] %@ %@", bundle, readable);
+
+    // 小窗里相机被系统拦死时，这个窗口留着也只是黑屏：直接把 App 切回原生全屏，
+    // 用户至少能正常扫码。
+    if ([event isEqualToString:@"needfull"]) {
         dispatch_async(dispatch_get_main_queue(), ^{
             id manager = ((id (*)(id, SEL))objc_msgSend)((id)NSClassFromString(@"SFWindowManager"),
                                                          @selector(sharedInstance));
@@ -261,44 +310,70 @@ static void SFCamHelperHeartbeat(CFNotificationCenterRef center, void *observer,
     }
 }
 
-// App 是被小窗冷启动的时候，「托管=1」的通知早就发过了，新进程等于没听见。
-// 所以 App 内助手起来后先喊一声 hello，这里立刻补一条托管状态回去。
-static void SFCamHelperHello(CFNotificationCenterRef center, void *observer,
-                             CFNotificationName name, const void *object,
-                             CFDictionaryRef userInfo) {
-    NSString *bundle = userInfo ? (__bridge NSString *)CFDictionaryGetValue(userInfo, CFSTR("bundle")) : nil;
-    if (![bundle isKindOfClass:[NSString class]] || bundle.length == 0) return;
-    BOOL managed = [SFManagedIDs() containsObject:bundle];
-    SFFileLog(@"[相机助手] %@ 来报到（当前托管=%d）", bundle, managed ? 1 : 0);
-    if (managed) [SFSceneRegistry broadcastHostedState:bundle hosted:YES];
-}
-
 + (void)installCameraHelperHeartbeat {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        // 名字是动态的（带 bundle / event），所以用 NULL 注册全部，进来再按前缀筛
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
-                                        NULL, SFCamHelperHeartbeat,
-                                        CFSTR("com.muzikeji.splitfloat.camalive"),
+                                        NULL, SFCamEventCallback,
+                                        NULL,
                                         NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
-                                        NULL, SFCamHelperHello,
-                                        CFSTR("com.muzikeji.splitfloat.camhello"),
-                                        NULL,
-                                        CFNotificationSuspensionBehaviorDeliverImmediately);
-        SFFileLog(@"[相机助手] 已开始监听 App 内助手心跳");
+        SFFileLog(@"[相机助手] 已开始监听 App 内助手消息");
     });
 }
 
-// 告诉 App 内的相机辅助 dylib：「你现在被装在小窗里」，让它把 applicationState 报成 Active。
-// 相机是唯一被 iOS 硬性绑定在前台状态上的能力，光有画面渲染不够。
+// Darwin 通知中心对 NULL 名字的注册在部分系统上不生效，所以再给每个 App 精确注册一遍。
+// 事件是有限集合，先枚举出来，避免依赖「通配」。
+static NSMutableSet<NSString *> *SFRegisteredCamBundles(void) {
+    static NSMutableSet *set;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ set = [NSMutableSet set]; });
+    return set;
+}
+
++ (NSArray<NSString *> *)camEventNames {
+    NSMutableArray<NSString *> *events = [@[@"act", @"off", @"st", @"sp", @"needfull"] mutableCopy];
+    for (NSInteger i = 0; i <= 4; i++) {
+        [events addObject:[NSString stringWithFormat:@"up%ld", (long)i]];
+        [events addObject:[NSString stringWithFormat:@"on%ld", (long)i]];
+        [events addObject:[NSString stringWithFormat:@"ir%ld", (long)i]];
+    }
+    for (NSInteger i = 1; i <= 8; i++) {
+        [events addObject:[NSString stringWithFormat:@"sf%ld", (long)i]];
+    }
+    for (NSInteger i = 0; i <= 12; i++) {
+        [events addObject:[NSString stringWithFormat:@"re%ld", (long)i]];
+    }
+    // 「助手上线」的复数形式也兜一下，防止权限码越界
+    [events addObject:@"up"];
+    [events addObject:@"on"];
+    return events;
+}
+
++ (void)registerCamEventsForBundle:(NSString *)bundleIdentifier {
+    if (bundleIdentifier.length == 0) return;
+    @synchronized(SFRegisteredCamBundles()) {
+        if ([SFRegisteredCamBundles() containsObject:bundleIdentifier]) return;
+        [SFRegisteredCamBundles() addObject:bundleIdentifier];
+    }
+    CFNotificationCenterRef center = CFNotificationCenterGetDarwinNotifyCenter();
+    for (NSString *event in [self camEventNames]) {
+        NSString *name = [NSString stringWithFormat:@"com.muzikeji.splitfloat.cam.%@.%@",
+                          event, bundleIdentifier];
+        CFNotificationCenterAddObserver(center, NULL, SFCamEventCallback,
+                                        (__bridge CFStringRef)name, NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+    }
+}
+
 + (void)broadcastHostedState:(NSString *)bundleIdentifier hosted:(BOOL)hosted {
     if (bundleIdentifier.length == 0) return;
-    static CFStringRef note = CFSTR("com.muzikeji.splitfloat.hosted");
-    NSDictionary *info = @{ @"bundle": bundleIdentifier, @"hosted": (hosted ? @"1" : @"0") };
+    // 同样只能靠名字传数据：...hosted.1.com.tencent.xin
+    NSString *name = [NSString stringWithFormat:@"com.muzikeji.splitfloat.hosted.%@.%@",
+                      hosted ? @"1" : @"0", bundleIdentifier];
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                         note, NULL,
-                                         (__bridge CFDictionaryRef)info, true);
+                                         (__bridge CFNotificationName)name, NULL, NULL, true);
 }
 
 + (void)wakeCameraForBundleIdentifier:(NSString *)bundleIdentifier {
@@ -461,6 +536,7 @@ static void SFCamHelperHello(CFNotificationCenterRef center, void *observer,
     SFLog(@"开始保活 %@（共 %lu 个）", bundleIdentifier, (unsigned long)SFManagedIDs().count);
     [self startKeepAliveForBundleIdentifier:bundleIdentifier];
     [self acquireProcessAssertionForBundleIdentifier:bundleIdentifier];
+    [self registerCamEventsForBundle:bundleIdentifier];
     [self broadcastHostedState:bundleIdentifier hosted:YES];
 
     // 立即把场景推回前台态，触发它重新建立渲染图层
@@ -780,9 +856,12 @@ static dispatch_queue_t SFAssertionQueue(void) {
         @try {
             Class domainCls = NSClassFromString(@"RBSDomainAttribute");
             if (domainCls && assertionCls && targetCls) {
-                id domain = ((id (*)(id, SEL, id, id))objc_msgSend)(
-                    [domainCls alloc], @selector(initWithDomain:name:),
-                    @"com.apple.frontboard", @"Foreground");
+                id domain = nil;
+                SEL factory = NSSelectorFromString(@"attributeWithDomain:name:");
+                if ([domainCls respondsToSelector:factory]) {
+                    domain = ((id (*)(id, SEL, id, id))objc_msgSend)(
+                        domainCls, factory, @"com.apple.frontboard", @"Foreground");
+                }
                 if (domain) {
                     id fg = ((id (*)(id, SEL, id, id, id))objc_msgSend)(
                         [assertionCls alloc], @selector(initWithExplanation:target:attributes:),

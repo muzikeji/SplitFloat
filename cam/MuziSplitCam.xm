@@ -12,7 +12,13 @@
 //  1. 只有当这个 App 正被 MuziSplit 装在小窗里时，把 applicationState / activationState
 //     报成活跃态；
 //  2. AVCaptureSession 起不来时退避重试几次（刚挂上小窗那一帧经常失败）；
-//  3. 向 SpringBoard 回一条心跳，方便在小窗日志里确认「助手到底有没有进到这个 App」。
+//  3. 向 SpringBoard 回报状态，方便在小窗日志里确认「助手到底有没有进到这个 App」。
+//
+//  ⚠️ 跨进程通信的坑：Darwin 通知中心**不传 userInfo / object**，只传通知名。
+//  3.6.0/3.6.1 用 userInfo 传 {bundle, hosted}，对面收到的是空字典，
+//  托管状态永远到不了 App，相机自然起不来。现在所有数据都编码进通知名：
+//      com.muzikeji.splitfloat.hosted.<1|0>.<bundle>
+//      com.muzikeji.splitfloat.cam.<event>.<bundle>     event 不含点号
 //
 
 #import <UIKit/UIKit.h>
@@ -20,9 +26,8 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <objc/runtime.h>
 
-static NSString *const kSFHostedNote = @"com.muzikeji.splitfloat.hosted";
-static NSString *const kSFAliveNote = @"com.muzikeji.splitfloat.camalive";
-static NSString *const kSFHelloNote = @"com.muzikeji.splitfloat.camhello";
+static NSString *const kSFHostedPrefix = @"com.muzikeji.splitfloat.hosted.";
+static NSString *const kSFEventPrefix  = @"com.muzikeji.splitfloat.cam.";
 static const void *kSFRetryKey = &kSFRetryKey;
 
 // 当前进程是否正被装在小窗里（由 SpringBoard 通过 darwin 通知告知）
@@ -38,23 +43,60 @@ static NSString *SFSelfBundleIdentifier(void) {
     return identifier;
 }
 
-static void SFPostHeartbeat(NSString *what) {
-    NSString *bundle = SFSelfBundleIdentifier();
-    if (bundle.length == 0 || what.length == 0) return;
-    NSDictionary *info = @{ @"bundle": bundle, @"what": what };
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                         (__bridge CFNotificationName)kSFAliveNote,
-                                         NULL, (__bridge CFDictionaryRef)info, true);
+// 0=还没问过 1=受限 2=被拒 3=已授权
+static NSInteger SFVideoAuthCode(void) {
+    switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo]) {
+        case AVAuthorizationStatusAuthorized: return 3;
+        case AVAuthorizationStatusDenied: return 2;
+        case AVAuthorizationStatusRestricted: return 1;
+        case AVAuthorizationStatusNotDetermined: return 0;
+        default: return -1;
+    }
 }
 
-static NSString *SFVideoAuthText(void) {
-    switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo]) {
-        case AVAuthorizationStatusAuthorized: return @"相机权限=已授权";
-        case AVAuthorizationStatusDenied: return @"相机权限=被拒";
-        case AVAuthorizationStatusRestricted: return @"相机权限=受限";
-        case AVAuthorizationStatusNotDetermined: return @"相机权限=还没问过";
-        default: return @"相机权限=未知";
-    }
+// event 必须是纯 ASCII 且不含点号，SpringBoard 靠「前缀后第一个点」切分
+static void SFPostEvent(NSString *event) {
+    NSString *bundle = SFSelfBundleIdentifier();
+    if (bundle.length == 0 || event.length == 0) return;
+    NSString *name = [NSString stringWithFormat:@"%@%@.%@", kSFEventPrefix, event, bundle];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         (__bridge CFNotificationName)name,
+                                         NULL, NULL, true);
+}
+
+static NSString *SFEventWithCode(NSString *event, NSInteger code) {
+    return [NSString stringWithFormat:@"%@%ld", event, (long)code];
+}
+
+static BOOL SFIsUIKitProcess(void) {
+    NSString *bundle = SFSelfBundleIdentifier();
+    if (bundle.length == 0) return NO;
+    if ([bundle isEqualToString:@"com.apple.springboard"]) return NO;
+    return YES;
+}
+
+// SpringBoard 发来的托管状态：名字形如 ...hosted.1.com.tencent.xin
+static void SFHostedStateCallback(CFNotificationCenterRef center,
+                                  void *observer,
+                                  CFNotificationName name,
+                                  const void *object,
+                                  CFDictionaryRef userInfo) {
+    NSString *raw = (__bridge NSString *)name;
+    if (![raw hasPrefix:kSFHostedPrefix]) return;
+
+    NSString *rest = [raw substringFromIndex:kSFHostedPrefix.length];
+    NSRange dot = [rest rangeOfString:@"."];
+    if (dot.location == NSNotFound) return;
+
+    NSString *flag = [rest substringToIndex:dot.location];
+    NSString *bundle = [rest substringFromIndex:dot.location + 1];
+    if (![bundle isEqualToString:SFSelfBundleIdentifier()]) return;
+
+    BOOL hosted = [flag isEqualToString:@"1"];
+    if (hosted == gSFHosted) return;
+    gSFHosted = hosted;
+    NSLog(@"[MuziSplitCam] %@ hosted=%d", bundle, gSFHosted);
+    SFPostEvent(hosted ? SFEventWithCode(@"on", SFVideoAuthCode()) : @"off");
 }
 
 // 相机在系统层面被打断/报错时，把原因回传 SpringBoard —— 这是判断
@@ -65,52 +107,28 @@ static void SFInstallCameraObservers(void) {
     [nc addObserverForName:AVCaptureSessionDidStartRunningNotification
                     object:nil queue:nil
                 usingBlock:^(NSNotification *note) {
-        if (gSFHosted) SFPostHeartbeat(@"相机已开始出流");
+        if (gSFHosted) SFPostEvent(@"st");
     }];
 
     [nc addObserverForName:AVCaptureSessionWasInterruptedNotification
                     object:nil queue:nil
                 usingBlock:^(NSNotification *note) {
         NSNumber *reason = note.userInfo[AVCaptureSessionInterruptionReasonKey];
-        SFPostHeartbeat([NSString stringWithFormat:@"相机被打断 reason=%@", reason ?: @"?"]);
+        SFPostEvent(SFEventWithCode(@"ir", reason.integerValue));
     }];
 
     [nc addObserverForName:AVCaptureSessionRuntimeErrorNotification
                     object:nil queue:nil
                 usingBlock:^(NSNotification *note) {
         NSError *error = note.userInfo[AVCaptureSessionErrorKey];
-        SFPostHeartbeat([NSString stringWithFormat:@"相机运行错误 %@", error.localizedDescription ?: @"?"]);
+        SFPostEvent(SFEventWithCode(@"re", error.code));
     }];
 
     [nc addObserverForName:AVCaptureSessionDidStopRunningNotification
                     object:nil queue:nil
                 usingBlock:^(NSNotification *note) {
-        if (gSFHosted) SFPostHeartbeat(@"相机停止出流");
+        if (gSFHosted) SFPostEvent(@"sp");
     }];
-}
-
-static BOOL SFIsUIKitProcess(void) {
-    NSString *bundle = SFSelfBundleIdentifier();
-    if (bundle.length == 0) return NO;
-    if ([bundle isEqualToString:@"com.apple.springboard"]) return NO;
-    return YES;
-}
-
-static void SFHostedStateCallback(CFNotificationCenterRef center,
-                                  void *observer,
-                                  CFNotificationName name,
-                                  const void *object,
-                                  CFDictionaryRef userInfo) {
-    if (!userInfo) return;
-
-    NSString *bundle = (__bridge NSString *)CFDictionaryGetValue(userInfo, CFSTR("bundle"));
-    NSString *flag = (__bridge NSString *)CFDictionaryGetValue(userInfo, CFSTR("hosted"));
-    if (![bundle isKindOfClass:[NSString class]] || ![flag isKindOfClass:[NSString class]]) return;
-    if (![bundle isEqualToString:SFSelfBundleIdentifier()]) return;
-
-    gSFHosted = [flag isEqualToString:@"1"];
-    NSLog(@"[MuziSplitCam] %@ hosted=%d", bundle, gSFHosted);
-    SFPostHeartbeat(gSFHosted ? @"已接管（小窗中）" : @"已退出小窗");
 }
 
 %group SFAppGroup
@@ -122,7 +140,7 @@ static void SFHostedStateCallback(CFNotificationCenterRef center,
     if (gSFHosted) {
         if (!gSFReportedActive) {
             gSFReportedActive = YES;
-            SFPostHeartbeat(@"applicationState 已报 Active");
+            SFPostEvent(@"act");
         }
         return UIApplicationStateActive;
     }
@@ -145,23 +163,23 @@ static void SFHostedStateCallback(CFNotificationCenterRef center,
 
 - (void)startRunning {
     %orig;
-    BOOL running = self.isRunning;
-    if (running) return;
+    if (self.isRunning) return;
 
     // 小窗刚挂上时经常被判「不在前台」，一次失败就永久黑屏。这里退避重试几次。
     NSNumber *tries = objc_getAssociatedObject(self, kSFRetryKey);
     NSInteger attempt = tries.integerValue;
-    if (attempt >= 6) {
-        if (attempt == 6) {
-            objc_setAssociatedObject(self, kSFRetryKey, @(attempt + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            SFPostHeartbeat(@"相机需要全屏（小窗里被系统拦住了）");
-        }
+    if (attempt > 6) return;
+
+    objc_setAssociatedObject(self, kSFRetryKey, @(attempt + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    if (attempt == 6) {
+        // 已经不是「第一帧还没准备好」了：重试到底也起不来，让 SpringBoard 切回原生全屏
+        SFPostEvent(SFEventWithCode(@"sf", attempt + 1));
+        SFPostEvent(@"needfull");
         return;
     }
-    objc_setAssociatedObject(self, kSFRetryKey, @(attempt + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (attempt == 0 || attempt == 3) {
-        SFPostHeartbeat([NSString stringWithFormat:@"startRunning 调用后仍未运行（第 %ld 次 %@，宿主=%d）",
-                         (long)(attempt + 1), SFVideoAuthText(), gSFHosted ? 1 : 0]);
+        SFPostEvent(SFEventWithCode(@"sf", attempt + 1));
     }
 
     __weak typeof(self) weakSelf = self;
@@ -186,22 +204,26 @@ static void SFHostedStateCallback(CFNotificationCenterRef center,
 %ctor {
     if (!SFIsUIKitProcess()) return;
 
-    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
-                                    NULL,
-                                    SFHostedStateCallback,
-                                    (__bridge CFStringRef)kSFHostedNote,
-                                    NULL,
-                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+    NSString *bundle = SFSelfBundleIdentifier();
+    if (bundle.length) {
+        // 精确订阅自己那两条：既不漏，也不会被全系统的 darwin 通知一直吵醒
+        NSString *onName = [NSString stringWithFormat:@"%@1.%@", kSFHostedPrefix, bundle];
+        NSString *offName = [NSString stringWithFormat:@"%@0.%@", kSFHostedPrefix, bundle];
+        CFNotificationCenterRef center = CFNotificationCenterGetDarwinNotifyCenter();
+        CFNotificationCenterAddObserver(center, NULL, SFHostedStateCallback,
+                                        (__bridge CFStringRef)onName, NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+        CFNotificationCenterAddObserver(center, NULL, SFHostedStateCallback,
+                                        (__bridge CFStringRef)offName, NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+    }
+
+    SFInstallCameraObservers();
 
     // 告诉 SpringBoard：这个 App 里的助手已经注入成功（没有这行日志就说明注入没进来）
-    SFInstallCameraObservers();
-    SFPostHeartbeat([NSString stringWithFormat:@"助手已注入 %@", SFVideoAuthText()]);
-
-    // 冷启动时托管通知已经错过了，主动报到让 SpringBoard 补一条状态
-    NSDictionary *hello = @{ @"bundle": SFSelfBundleIdentifier() ?: @"" };
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                         (__bridge CFNotificationName)kSFHelloNote,
-                                         NULL, (__bridge CFDictionaryRef)hello, true);
+    SFPostEvent(SFEventWithCode(@"up", SFVideoAuthCode()));
 
     %init(SFAppGroup);
 }
+
+[End of file.]
