@@ -5,7 +5,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = MuziSplitCamd
 
-MuziSplitCamd_FILES = MuziSplitCamd.m
+MuziSplitCamd_FILES = MuziSplitCamd.m MuziSplitURL.m
 MuziSplitCamd_CFLAGS = -fobjc-arc -Wall
 MuziSplitCamd_FRAMEWORKS = Foundation CoreFoundation
 

@@ -20,12 +20,12 @@
 #import <objc/message.h>
 #import <mach-o/dyld.h>
 #import <CoreFoundation/CoreFoundation.h>
+#import "SFCamdShared.h"
 
-static NSString *const kGrantDomain = @"com.muzikeji.splitfloat.camgrant";
-static NSString *const kGrantKey = @"__cameraForegroundGrantBundleId";
-static NSString *const kGrantPrefix = @"com.muzikeji.splitfloat.camgrant.";
-static NSString *const kGrantFile =
-    @"/var/mobile/Library/Preferences/com.muzikeji.splitfloat.camgrant.plist";
+static NSString *const kGrantDomain = kCamdGrantDomain;
+static NSString *const kGrantKey = kCamdGrantKey;
+static NSString *const kGrantPrefix = kCamdGrantPrefix;
+static NSString *const kGrantFile = kCamdGrantFile;
 static NSString *const kLogPath = @"/var/mobile/Library/Caches/SplitFloat.log";
 
 // 当前拿到授权的 bundle（内存里这一份是主通道，文件/偏好只是重启后的兜底）
@@ -114,6 +114,7 @@ static void SFGrantNotificationCallback(CFNotificationCenterRef center,
         if (bundle.length == 0) return;
         gGrantBundleID = [bundle copy];
         SFDaemonLog(@"拿到相机前台授权：%@", bundle);
+        SFCamdDebug(@"grant");
     }
 }
 
@@ -169,21 +170,25 @@ static void SFInstallCameraHooks(void) {
 
         if (!installedMonitor) {
             Class cls = objc_getClass("FigCaptureClientApplicationStateMonitorClient");
+            if (!cls) SFCamdDebug(@"clsmiss");
             if (SFReplaceInstanceMethod(cls, selector,
                                         (IMP)SFMonitorHasBackgroundCameraAccess,
                                         (IMP *)&gOriginalMonitorHasBackgroundCameraAccess)) {
                 installedMonitor = YES;
                 SFDaemonLog(@"已接管 FigCaptureClientApplicationStateMonitorClient");
+                SFCamdDebug(@"hooked");
             }
         }
 
         if (!installedSession) {
             Class cls = objc_getClass("FigCaptureClientSessionMonitorClient");
+            if (!cls) SFCamdDebug(@"clsmiss");
             if (SFReplaceInstanceMethod(cls, selector,
                                         (IMP)SFSessionClientHasBackgroundCameraAccess,
                                         (IMP *)&gOriginalSessionClientHasBackgroundCameraAccess)) {
                 installedSession = YES;
                 SFDaemonLog(@"已接管 FigCaptureClientSessionMonitorClient");
+                SFCamdDebug(@"hooked");
             }
         }
     }
@@ -196,8 +201,30 @@ static void SFImageDidLoad(const struct mach_header *header, intptr_t slide) {
     SFInstallCameraHooks();
 }
 
+// 通知万一没送到（ElleKit 对 NULL 名字注册在个别组合上不生效），
+// 用轮询兜底：0.5 秒看一眼牌子，代价可以忽略，但能保证授权一定生效。
+static void SFStartGrantPolling(void) {
+    dispatch_queue_t queue = dispatch_queue_create("com.muzikeji.splitfloat.camgrant.poll",
+                                                   DISPATCH_QUEUE_SERIAL);
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+    dispatch_source_set_timer(timer, dispatch_walltime(NULL, 0),
+                              500 * NSEC_PER_MSEC, 100 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(timer, ^{
+        if (gGrantBundleID.length > 0) return;
+        NSString *grant = SFGrantFromDisk();
+        if (grant.length == 0) return;
+        gGrantBundleID = [grant copy];
+        SFDaemonLog(@"轮询拿到授权：%@", grant);
+        SFCamdDebug(@"grant");
+    });
+    dispatch_resume(timer);
+}
+
 __attribute__((constructor)) static void MuziSplitCamdBootstrap(void) {
     if (!SFIsCameraDaemon()) return;
+
+    // 先 ping 一下：SpringBoard 侧会把它写进日志，用来确认「守护进程到底注入没」
+    SFCamdDebug(@"in");
 
     SFDaemonLog(@"相机守护进程补丁已注入（%@）",
                 [NSProcessInfo processInfo].processName);
@@ -211,4 +238,5 @@ __attribute__((constructor)) static void MuziSplitCamdBootstrap(void) {
 
     _dyld_register_func_for_add_image(SFImageDidLoad);
     SFInstallCameraHooks();
+    SFStartGrantPolling();
 }

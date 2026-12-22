@@ -1,4 +1,5 @@
 #import "SFUtil.h"
+#import <objc/message.h>
 
 UIWindowScene *SFActiveWindowScene(void) {
     UIApplication *app = [UIApplication sharedApplication];
@@ -15,9 +16,37 @@ UIWindowScene *SFActiveWindowScene(void) {
 
 UIWindowScene *SFKeyboardWindowScene(void) {
     UIApplication *app = [UIApplication sharedApplication];
+
+    // 1. SpringBoard 的 key window 所在场景 —— 最可靠的一条。
+    //    SpringBoard 的窗口没有挂在 connectedScenes 上（那个集合经常是空的），
+    //    只有 -_applicationKeyWindow 能拿到真正在屏上的那个窗口。
+    UIWindow *applicationKeyWindow = nil;
+    SEL keySelector = NSSelectorFromString(@"_applicationKeyWindow");
+    if ([(id)[UIWindow class] respondsToSelector:keySelector]) {
+        applicationKeyWindow = ((id (*)(id, SEL))objc_msgSend)((id)[UIWindow class], keySelector);
+    }
+    if (!applicationKeyWindow) {
+        SEL legacyKey = NSSelectorFromString(@"keyWindow");
+        if ([app respondsToSelector:legacyKey]) {
+            applicationKeyWindow = ((id (*)(id, SEL))objc_msgSend)(app, legacyKey);
+        }
+    }
+    if (applicationKeyWindow.windowScene) return applicationKeyWindow.windowScene;
+
+    // 2. 老式 windows 数组里任一有场景的（UIKit 早就标 deprecated，但 SpringBoard 上很管用）
+    SEL legacyWindows = NSSelectorFromString(@"windows");
+    if ([app respondsToSelector:legacyWindows]) {
+        NSArray *legacy = ((id (*)(id, SEL))objc_msgSend)(app, legacyWindows);
+        for (id candidate in legacy) {
+            if (![candidate isKindOfClass:[UIWindow class]]) continue;
+            UIWindowScene *scene = ((UIWindow *)candidate).windowScene;
+            if (scene) return scene;
+        }
+    }
+
+    // 3. connectedScenes 里挑前台 / key
     UIWindowScene *foregroundScene = nil;
     UIWindowScene *keyScene = nil;
-
     for (UIScene *scene in app.connectedScenes) {
         if (![scene isKindOfClass:[UIWindowScene class]]) continue;
         UIWindowScene *windowScene = (UIWindowScene *)scene;
@@ -29,6 +58,14 @@ UIWindowScene *SFKeyboardWindowScene(void) {
         }
     }
     return foregroundScene ?: keyScene ?: SFActiveWindowScene();
+}
+
+NSUInteger SFSpringBoardWindowCount(void) {
+    UIApplication *app = [UIApplication sharedApplication];
+    SEL selector = NSSelectorFromString(@"windows");
+    if (![app respondsToSelector:selector]) return 0;
+    NSArray *windows = ((id (*)(id, SEL))objc_msgSend)(app, selector);
+    return [windows isKindOfClass:[NSArray class]] ? windows.count : 0;
 }
 
 NSArray<UIWindow *> *SFAllWindows(void) {

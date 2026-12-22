@@ -9,6 +9,8 @@
 		<array>
 			<string>mediaserverd</string>
 			<string>cameracaptured</string>
+			<!-- URL Schemes：所有 App 打开链接都要过 launchservicesd，在这里拦最全 -->
+			<string>lsd</string>
 		</array>
 	</dict>
 </dict>

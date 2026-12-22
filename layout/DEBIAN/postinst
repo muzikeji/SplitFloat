@@ -43,6 +43,12 @@ if [ -n "$JB" ] && [ ! -e "$JB/usr/lib/libsubstrate.dylib" ]; then
     done
 fi
 
+# 守护进程在开机时就起来了，不重启它们新装的 dylib 永远不会被加载
+# （这是「装了没反应」最常见的原因）
+killall -9 mediaserverd 2>/dev/null || true
+killall -9 cameracaptured 2>/dev/null || true
+killall -9 lsd 2>/dev/null || true
+
 killall -9 Preferences 2>/dev/null || true
 killall -9 cfprefsd 2>/dev/null || true
 exit 0

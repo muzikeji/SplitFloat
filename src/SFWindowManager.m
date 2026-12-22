@@ -454,8 +454,12 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     // 面板要系统键盘，必须挂在「前台且 key」的场景上；随便一个场景会出现
     // 输入框成了 first responder 但键盘永远不来的情况。
     UIWindowScene *pickerScene = SFKeyboardWindowScene();
-    SFFileLog(@"面板场景 = %@ state=%ld", pickerScene ? NSStringFromClass([pickerScene class]) : @"无（退化成老式窗口）",
-              (long)(pickerScene ? pickerScene.activationState : -1));
+    SFFileLog(@"面板场景 = %@ state=%ld windows=%lu scenes=%lu",
+              pickerScene ? NSStringFromClass([pickerScene class]) : @"无（退化成老式窗口）",
+              (long)(pickerScene ? pickerScene.activationState : -1),
+              (unsigned long)SFSpringBoardWindowCount(),
+              (unsigned long)[UIApplication sharedApplication].connectedScenes.count);
+    if (!pickerScene) SFFileLog(@"⚠️ 拿不到窗口场景：系统键盘一定起不来");
     UIWindow *window = pickerScene ? [[UIWindow alloc] initWithWindowScene:pickerScene] : nil;
     if (!window) window = [[UIWindow alloc] initWithFrame:SFScreenBounds()];
     window.frame = SFScreenBounds();

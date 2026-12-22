@@ -315,6 +315,48 @@ static void SFCamEventCallback(CFNotificationCenterRef center, void *observer,
 
 }
 
+// 守护进程自检：它每走一步就 ping 一下，这里落进日志。
+// 这是唯一不依赖文件权限、能确认「tweak 到底有没有注进 mediaserverd」的通道。
+static void SFCamdDebugCallback(CFNotificationCenterRef center, void *observer,
+                                CFNotificationName name, const void *object,
+                                CFDictionaryRef userInfo) {
+    NSString *full = (__bridge NSString *)name;
+    NSString *prefix = @"com.muzikeji.splitfloat.camddbg.";
+    if (![full hasPrefix:prefix]) return;
+
+    NSString *payload = [full substringFromIndex:prefix.length];
+    NSArray *parts = [payload componentsSeparatedByString:@"."];
+    NSString *stage = parts.firstObject ?: @"?";
+    NSString *process = parts.count > 1 ? parts[1] : @"?";
+
+    NSString *readable = stage;
+    if ([stage isEqualToString:@"in"]) readable = @"补丁已注入";
+    else if ([stage isEqualToString:@"hooked"]) readable = @"已接管相机判定方法";
+    else if ([stage isEqualToString:@"grant"]) readable = @"已拿到前台授权";
+    else if ([stage isEqualToString:@"urlhooked"]) readable = @"已接管 URL 打开入口";
+    else if ([stage isEqualToString:@"urlmiss"]) readable = @"URL 入口没找到可 hook 的方法";
+    else if ([stage isEqualToString:@"clsmiss"]) readable = @"⚠️ 没找到 FigCapture 判定类（iOS 版本不同）";
+    else if ([stage isEqualToString:@"uf"]) readable = @"拦到一个 URL 唤起";
+
+    SFFileLog(@"[相机守护] %@ %@", process, readable);
+}
+
++ (void)installCamdDebugObserver {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        CFNotificationCenterRef center = CFNotificationCenterGetDarwinNotifyCenter();
+        for (NSString *process in @[@"mediaserverd", @"cameracaptured", @"lsd"]) {
+            for (NSString *stage in @[@"in", @"hooked", @"clsmiss", @"grant", @"urlhooked", @"urlmiss", @"uf"]) {
+                NSString *name = [NSString stringWithFormat:@"com.muzikeji.splitfloat.camddbg.%@.%@",
+                                  stage, process];
+                CFNotificationCenterAddObserver(center, NULL, SFCamdDebugCallback,
+                                                (__bridge CFStringRef)name, NULL,
+                                                CFNotificationSuspensionBehaviorDeliverImmediately);
+            }
+        }
+    });
+}
+
 + (void)installCameraHelperHeartbeat {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -325,6 +367,7 @@ static void SFCamEventCallback(CFNotificationCenterRef center, void *observer,
                                         NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
         SFFileLog(@"[相机助手] 已开始监听 App 内助手消息");
+        [self installCamdDebugObserver];
         for (NSString *known in @[@"com.tencent.xin", @"com.tencent.mqq", @"com.apple.mobilesafari",
                                   @"com.apple.camera", @"com.taobao.taobao", @"com.bot.doubao",
                                   @"com.jingdong.app.mall", @"com.taobao.idlefish", @"com.ss.iphone.ugc.Aweme",

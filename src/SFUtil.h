@@ -13,6 +13,8 @@ extern "C" {
 UIWindowScene *SFActiveWindowScene(void);
 // 键盘专用：必须是「前台且 key」的那个场景，否则输入框成了 first responder 键盘也不来
 UIWindowScene *SFKeyboardWindowScene(void);
+// SpringBoard 的窗口不在 connectedScenes 上，只能走老接口（用运行时调用避开 deprecated 报错）
+NSUInteger SFSpringBoardWindowCount(void);
 
 // 一个「不会随小窗移动」的参考视图，拖拽手势用它算位移，否则窗口一动坐标系也跟着动
 UIView *SFFixedReferenceView(void);
