@@ -8,6 +8,9 @@ Apple 的 Xcode 链接器会给 ObjC 结构体里的指针补 ptrauth 签名参�
 |---|---|---|---|---|
 | class 的 `isa`（rebase） | 1 | 2 | 1 | `0x6AE1` |
 | class 的 `superclass`（bind） | 1 | 2 | 1 | `0xB5AB` |
+| metaclass 的 `superclass`（bind） | 1 | 2 | 1 | `0xB5AB` |
+| `__cfstring` 的 isa（bind） | 1 | 2 | 1 | `0x6AE1`（字符串指针本身保持普通） |
+| `__objc_const` 的 baseMethods | 1 | 2 | 1 | `0xC310`（clang 会自己发，无需补） |
 | metaclass 的 `isa`（bind） | 1 | 2 | 1 | `0x6AE1` |
 | `__objc_classrefs` 各项 | 1 | 2 | 1 | `0x6AE1` |
 | `__objc_superrefs` / `__objc_protolist` | 0 | - | - | -（Apple 也是普通指针） |

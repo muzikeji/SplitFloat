@@ -129,10 +129,16 @@ def patch_slice(buf, base, label):
         want[c+8] = DIV_SUPER                  # superclass
     for m in metas:
         want[m] = DIV_ISA                      # metaclass 的 isa
+        want[m+8] = DIV_SUPER                  # metaclass 的 superclass
     for sg, sn, a, sz in secs:
         if sn == '__objc_classrefs':
             for k in range(sz//8):
                 want[a+k*8] = DIV_ISA
+        if sn == '__cfstring':
+            for k in range(sz//8):
+                v = slot.get(a+k*8)
+                if v is not None and (v >> 62) & 1:      # 只签 isa（bind），字符串指针保持普通
+                    want[a+k*8] = DIV_ISA
 
     patched = 0
     for vm, div in want.items():
