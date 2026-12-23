@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>entry</key>
+	<dict>
+		<key>bundle</key>
+		<string>SplitFloatPrefs</string>
+		<key>bundlePath</key>
+		<string>/Library/PreferenceBundles/SplitFloatPrefs.bundle</string>
+		<key>cell</key>
+		<string>PSLinkCell</string>
+		<key>detail</key>
+		<string>SFRootListController</string>
+		<key>isController</key>
+		<true/>
+		<key>label</key>
+		<string>MuziSplit 经典面板</string>
+	</dict>
+</dict>
+</plist>

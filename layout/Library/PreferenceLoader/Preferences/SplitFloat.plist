@@ -5,7 +5,7 @@
 	<key>entry</key>
 	<dict>
 		<key>bundle</key>
-		<string>/Library/PreferenceBundles/SplitFloatPrefs.bundle</string>
+		<string>SplitFloatPrefs</string>
 		<key>bundlePath</key>
 		<string>/Library/PreferenceBundles/SplitFloatPrefs.bundle</string>
 		<key>cell</key>
