@@ -5,7 +5,8 @@ include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = SplitFloatPrefs
 
-SplitFloatPrefs_FILES = SFRootListController.m SFTheme.m SFModularCell.m
+# 只有一个类，全部使用 Preferences 自带 cell（不再编译 SFTheme / SFModularCell）
+SplitFloatPrefs_FILES = SFRootListController.m
 SplitFloatPrefs_INSTALL_PATH = /Library/PreferenceBundles
 SplitFloatPrefs_FRAMEWORKS = UIKit Foundation
 SplitFloatPrefs_CFLAGS = -fobjc-arc -w -I.. -I../src
