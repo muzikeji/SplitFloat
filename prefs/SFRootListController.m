@@ -1,29 +1,29 @@
-//  MuziSplit 设置面板 —— 4.0.0 重写版
+//  MuziSplit 设置面板 5.0.0（Apple 工具链构建版）
 //
-//  设计约束（为什么这么写）：
-//  1. 整个 bundle 只有 SFRootListController 一个类，不引入任何自定义 cell /
-//     自定义 view / 主题类。对象元数据越少，越不容易在真机加载期出问题。
-//  2. 全部使用 Preferences 框架自带的 specifier 类型（分组、开关、滑条、
-//     分段、按钮、说明行），布局即 iOS 原生 inset-grouped「模块化卡片」。
-//  3. 不使用 @[] / @{} / @() 字面量，避免多出 __objc_arrayobj / __objc_intobj
-//     等段落；数值统一用 NSNumber 构造。
-//  4. 只保留必要的 C 函数（读写设置、注销 SpringBoard），不做任何 +load、
-//     constructor、静态初始化，加载期不执行任何业务代码。
+//  设计：卡片式模块化布局
+//  · 顶部渐变 Hero（图标 + 名称 + 版本/状态胶囊）
+//  · 每个分组标题带彩色图标
+//  · 行内图标 + 脚注说明
+//  所有自定义绘制都在本文件内完成，不依赖额外类。
 
 #import "SFRootListController.h"
 #import "SFSettingsFile.h"
 #import <notify.h>
 #import <signal.h>
 #import <sys/sysctl.h>
+#import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 
-// PSSpecifier 的 values / titleDictionary 是私有 ivar，plist 解析会自动填，
-// 代码建分段控件时必须显式调用这个运行时方法，否则分段控件不渲染。
+#define SFAccent      [UIColor colorWithRed:1.00 green:0.36 blue:0.55 alpha:1.0]
+#define SFAccent2     [UIColor colorWithRed:0.63 green:0.36 blue:0.90 alpha:1.0]
+
+static NSString *const kSFVersion = @"5.0.0";
+
 @interface PSSpecifier (SFSegment)
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 @end
 
-static NSString *const kSFVersion = @"4.0.0";
+#pragma mark - 设置读写
 
 static NSString *SFPrimaryPath(void) {
 #ifdef ROOTHIDE_BUILD
@@ -44,12 +44,13 @@ static NSMutableDictionary *SFLoad(void) {
 }
 
 static void SFSave(NSDictionary *settings) {
-    // 两份路径都写：插件端会自己挑能看到的那份
-    NSArray *paths = [NSArray arrayWithObjects:SFPrimaryPath(), SF_SETTINGS_RELATIVE, nil];
     NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *paths = [NSArray arrayWithObjects:SFPrimaryPath(), SF_SETTINGS_RELATIVE, nil];
     for (NSString *path in paths) {
         NSString *dir = [path stringByDeletingLastPathComponent];
-        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+        if (![fm fileExistsAtPath:dir]) {
+            if (![dir containsString:@".jbroot"]) continue;
+        }
         [settings writeToFile:path atomically:YES];
     }
     notify_post(SF_SETTINGS_NOTIFY);
@@ -73,13 +74,29 @@ static void SFRespring(void) {
     free(procs);
 }
 
+#pragma mark - 分组标题图标
+
+static NSArray *SFGroupMeta(void) {
+    static NSArray *meta = nil;
+    if (!meta) {
+        meta = [NSArray arrayWithObjects:
+                [NSArray arrayWithObjects:@"dial.medium.fill", [UIColor colorWithRed:1.00 green:0.36 blue:0.55 alpha:1], @"唤出方式", nil],
+                [NSArray arrayWithObjects:@"macwindow", [UIColor colorWithRed:0.36 green:0.55 blue:1.00 alpha:1], @"小窗", nil],
+                [NSArray arrayWithObjects:@"rectangle.compress.vertical", [UIColor colorWithRed:1.00 green:0.62 blue:0.10 alpha:1], @"缩小图标", nil],
+                [NSArray arrayWithObjects:@"hand.draw.fill", [UIColor colorWithRed:0.22 green:0.78 blue:0.62 alpha:1], @"玩法与手势", nil],
+                [NSArray arrayWithObjects:@"info.circle.fill", [UIColor colorWithRed:0.55 green:0.55 blue:0.58 alpha:1], @"关于 MuziSplit", nil],
+                nil];
+    }
+    return meta;
+}
+
 @implementation SFRootListController
 
 - (UITableViewStyle)tableViewStyle {
     return UITableViewStyleInsetGrouped;
 }
 
-#pragma mark - 读写设置
+#pragma mark - 读写
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
     NSString *key = [specifier propertyForKey:@"key"];
@@ -91,15 +108,12 @@ static void SFRespring(void) {
     NSString *key = [specifier propertyForKey:@"key"];
     if (key.length == 0) return;
     NSMutableDictionary *settings = SFLoad();
-    if (value) {
-        [settings setObject:value forKey:key];
-    } else {
-        [settings removeObjectForKey:key];
-    }
+    if (value) [settings setObject:value forKey:key];
+    else [settings removeObjectForKey:key];
     SFSave(settings);
 }
 
-#pragma mark - 行构造器（全部是系统自带 cell）
+#pragma mark - 行构造
 
 - (PSSpecifier *)group:(NSString *)title footer:(NSString *)footer {
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:title];
@@ -107,82 +121,62 @@ static void SFRespring(void) {
     return group;
 }
 
-- (PSSpecifier *)switchRow:(NSString *)title key:(NSString *)key fallback:(BOOL)fallback {
+- (PSSpecifier *)row:(NSString *)title
+                key:(NSString *)key
+               cell:(NSString *)cell
+            default:(id)def
+               icon:(NSString *)icon
+             extras:(NSDictionary *)extras {
     PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title
                                                        target:self
                                                           set:@selector(setPreferenceValue:specifier:)
                                                           get:@selector(readPreferenceValue:)
                                                        detail:nil
-                                                         cell:PSSwitchCell
+                                                         cell:NSClassFromString(cell)
                                                          edit:nil];
+    if (!spec) return nil;
     [spec setProperty:key forKey:@"key"];
-    [spec setProperty:[NSNumber numberWithBool:fallback] forKey:@"default"];
+    if (def) [spec setProperty:def forKey:@"default"];
+    if (icon) [spec setProperty:icon forKey:@"icon"];
+    for (NSString *k in extras) [spec setProperty:[extras objectForKey:k] forKey:k];
     return spec;
 }
 
-- (PSSpecifier *)sliderRow:(NSString *)title
-                       key:(NSString *)key
-                  fallback:(double)fallback
-                       min:(double)min
-                       max:(double)max
-                  interval:(double)interval {
-    PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title
-                                                       target:self
-                                                          set:@selector(setPreferenceValue:specifier:)
-                                                          get:@selector(readPreferenceValue:)
-                                                       detail:nil
-                                                         cell:PSSliderCell
-                                                         edit:nil];
-    [spec setProperty:key forKey:@"key"];
-    [spec setProperty:[NSNumber numberWithDouble:fallback] forKey:@"default"];
-    [spec setProperty:[NSNumber numberWithDouble:min] forKey:@"min"];
-    [spec setProperty:[NSNumber numberWithDouble:max] forKey:@"max"];
-    [spec setProperty:[NSNumber numberWithDouble:interval] forKey:@"interval"];
-    [spec setProperty:[NSNumber numberWithBool:YES] forKey:@"showValue"];
+- (PSSpecifier *)sw:(NSString *)title key:(NSString *)key def:(BOOL)def icon:(NSString *)icon {
+    return [self row:title key:key cell:@"PSSwitchCell" default:[NSNumber numberWithBool:def] icon:icon extras:nil];
+}
+
+- (PSSpecifier *)sl:(NSString *)title key:(NSString *)key def:(double)def lo:(double)lo hi:(double)hi icon:(NSString *)icon {
+    return [self row:title key:key cell:@"PSSliderCell"
+             default:[NSNumber numberWithDouble:def] icon:icon
+              extras:[NSDictionary dictionaryWithObjectsAndKeys:
+                      [NSNumber numberWithDouble:lo], @"min",
+                      [NSNumber numberWithDouble:hi], @"max",
+                      [NSNumber numberWithBool:YES], @"showValue", nil]];
+}
+
+- (PSSpecifier *)seg:(NSString *)title key:(NSString *)key
+              values:(NSArray *)values titles:(NSArray *)titles def:(id)def icon:(NSString *)icon {
+    PSSpecifier *spec = [self row:title key:key cell:@"PSSegmentCell" default:def icon:icon extras:nil];
+    if ([spec respondsToSelector:@selector(setValues:titles:)]) {
+        [spec setValues:values titles:titles];
+    }
     return spec;
 }
 
-- (PSSpecifier *)segmentRow:(NSString *)title
-                       key:(NSString *)key
-                    values:(NSArray *)values
-                    titles:(NSArray *)titles
-                  fallback:(id)fallback {
-    PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title
-                                                       target:self
-                                                          set:@selector(setPreferenceValue:specifier:)
-                                                          get:@selector(readPreferenceValue:)
-                                                       detail:nil
-                                                         cell:PSSegmentCell
-                                                         edit:nil];
-    [spec setProperty:key forKey:@"key"];
-    [spec setProperty:fallback forKey:@"default"];
-    [spec setValues:values titles:titles];
-    return spec;
-}
-
-- (PSSpecifier *)buttonRow:(NSString *)title action:(SEL)action {
-    PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title
-                                                       target:self
-                                                          set:nil
-                                                          get:nil
-                                                       detail:nil
-                                                         cell:PSButtonCell
-                                                         edit:nil];
-    [spec setButtonAction:action];
-    return spec;
-}
-
-// 一行「说明」：长文字不铺在界面上，点开才看
-- (PSSpecifier *)infoRow:(NSString *)title text:(NSString *)text {
-    PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title
-                                                       target:self
-                                                          set:nil
-                                                          get:nil
-                                                       detail:nil
-                                                         cell:PSButtonCell
-                                                         edit:nil];
+- (PSSpecifier *)info:(NSString *)title text:(NSString *)text {
+    PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title target:self set:nil get:nil
+                                                       detail:nil cell:NSClassFromString(@"PSButtonCell") edit:nil];
     [spec setButtonAction:@selector(showInfo:)];
     [spec setProperty:text forKey:@"SFInfoText"];
+    return spec;
+}
+
+- (PSSpecifier *)button:(NSString *)title action:(SEL)action icon:(NSString *)icon {
+    PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title target:self set:nil get:nil
+                                                       detail:nil cell:NSClassFromString(@"PSButtonCell") edit:nil];
+    [spec setButtonAction:action];
+    if (icon) [spec setProperty:icon forKey:@"icon"];
     return spec;
 }
 
@@ -191,126 +185,188 @@ static void SFRespring(void) {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[specifier name]
                                                                   message:text
                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"知道了"
-                                             style:UIAlertActionStyleDefault
-                                           handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-#pragma mark - 界面
+#pragma mark - specifiers
 
 - (NSArray *)specifiers {
     if (!_specifiers) {
         NSMutableArray *specs = [NSMutableArray array];
 
-        // ===== 1. 总览 =====
-        [specs addObject:[self group:[NSString stringWithFormat:@"MuziSplit  %@", kSFVersion]
-                              footer:@"把任意 App 装进悬浮小窗实时运行，可多开、可缩成图标。\n所有改动即时生效，无需重启。"]];
-        [specs addObject:[self infoRow:@"玩法与手势"
-                                  text:@"唤出\n"
-                                       @"· 点屏幕右缘把手 → App 面板（长按把手直达设置）\n"
-                                       @"· 桌面多指双击 → App 面板\n"
-                                       @"· 桌面长按任意 App 图标 → 「悬浮启动」\n\n"
-                                       @"小窗上\n"
-                                       @"· 顶部细条轻点 → 切回原生全屏；拖动 → 移动\n"
-                                       @"· 右上角 × → 缩成图标\n"
-                                       @"· 卡片任意位置按下 → 立刻置顶\n"
-                                       @"· 底部上划超过一半 → 关闭（跟手，不用松手）\n"
-                                       @"· 右下角斜箭头拖动 → 等比例缩放\n"
-                                       @"· 双指长按 → 直接关闭\n\n"
-                                       @"缩小后的图标\n"
-                                       @"· 上下拖动 → 挪位置；轻点 → 还原；长按 → 关闭\n"
-                                       @"· 闲置到设定时间 → 自动收起，在面板顶部一条可还原"]];
-
-        // ===== 2. 唤出 =====
         [specs addObject:[self group:@"唤出方式"
-                              footer:@"把手和手势至少留一个：把手全关时会退成几乎看不见的小点，仍可点开。"]];
-        [specs addObject:[self switchRow:@"右缘把手" key:@"SFEnableEdgeHandle" fallback:YES]];
-        [specs addObject:[self sliderRow:@"把手透明度" key:@"SFEdgeHandleAlpha"
-                                fallback:0.35 min:0.05 max:1.0 interval:0.05]];
-        [specs addObject:[self segmentRow:@"把手颜色" key:@"SFEdgeHandleColor"
-                                   values:[NSArray arrayWithObjects:@"#FFFFFF", @"#C8C8C8", @"#3C9DFF", @"#38D39F", @"#FFCC33", nil]
-                                   titles:[NSArray arrayWithObjects:@"白", @"灰", @"蓝", @"绿", @"黄", nil]
-                                 fallback:@"#FFFFFF"]];
-        [specs addObject:[self switchRow:@"桌面多指双击唤起" key:@"SFEnableSummonGesture" fallback:YES]];
-        [specs addObject:[self segmentRow:@"手指数" key:@"SFSummonTouchCount"
-                                   values:[NSArray arrayWithObjects:
-                                           [NSNumber numberWithInt:2],
-                                           [NSNumber numberWithInt:3],
-                                           [NSNumber numberWithInt:4], nil]
-                                   titles:[NSArray arrayWithObjects:@"两指", @"三指", @"四指", nil]
-                                 fallback:[NSNumber numberWithInt:3]]];
-        [specs addObject:[self switchRow:@"图标长按「悬浮启动」" key:@"SFEnableIconMenu" fallback:YES]];
-        [specs addObject:[self switchRow:@"URL Schemes 唤起也走浮窗" key:@"SFURLSchemeFloating" fallback:YES]];
-        [specs addObject:[self switchRow:@"搜索框点不动时自动回桌面调键盘" key:@"SFPickerAutoHomeForKeyboard" fallback:YES]];
-        [specs addObject:[self infoRow:@"关于这几项"
-                                  text:@"「URL Schemes 唤起也走浮窗」：别的 App 里点链接跳到微信 / 淘宝这类，不再全屏打开，而是直接开成小窗。\n\n"
-                                       @"「搜索框点不动时自动回桌面调键盘」：面板里点搜索框如果等不到系统键盘（前台 App 占着键盘），会把那个 App 挂起一下、把键盘让出来；面板是全屏的，看不出跳转。\n\n"
-                                       @"把手可以上下拖动换位置；往屏幕里面一划直接打开 App 面板。透明度越低越不碍眼；颜色改的是把手本体、描边和箭头。"]];
+                              footer:@"把手和手势至少留一个：把手全关时会退成几乎看不见的小点，仍可点开。改动即时生效。"]];
+        [specs addObject:[self sw:@"右缘把手" key:@"SFEnableEdgeHandle" def:YES icon:@"sf_handle.png"]];
+        [specs addObject:[self sl:@"把手透明度" key:@"SFEdgeHandleAlpha" def:0.35 lo:0.05 hi:1.0 icon:@"sf_handle.png"]];
+        [specs addObject:[self seg:@"把手颜色" key:@"SFEdgeHandleColor"
+                           values:[NSArray arrayWithObjects:@"#FFFFFF", @"#C8C8C8", @"#3C9DFF", @"#38D39F", @"#FFCC33", nil]
+                           titles:[NSArray arrayWithObjects:@"白", @"灰", @"蓝", @"绿", @"黄", nil]
+                              def:@"#FFFFFF" icon:@"sf_handle.png"]];
+        [specs addObject:[self sw:@"桌面多指双击唤起" key:@"SFEnableSummonGesture" def:YES icon:@"sf_hand.png"]];
+        [specs addObject:[self seg:@"手指数" key:@"SFSummonTouchCount"
+                           values:[NSArray arrayWithObjects:[NSNumber numberWithInt:2], [NSNumber numberWithInt:3], [NSNumber numberWithInt:4], nil]
+                           titles:[NSArray arrayWithObjects:@"两指", @"三指", @"四指", nil]
+                              def:[NSNumber numberWithInt:3] icon:@"sf_hand.png"]];
+        [specs addObject:[self sw:@"图标长按「悬浮启动」" key:@"SFEnableIconMenu" def:YES icon:@"sf_hand.png"]];
+        [specs addObject:[self sw:@"URL Schemes 唤起也走浮窗" key:@"SFURLSchemeFloating" def:YES icon:@"sf_link.png"]];
+        [specs addObject:[self sw:@"搜索框点不动时自动回桌面调键盘" key:@"SFPickerAutoHomeForKeyboard" def:YES icon:@"sf_link.png"]];
+        [specs addObject:[self info:@"关于唤出" text:@"「URL Schemes 唤起也走浮窗」：别的 App 里点链接跳到微信 / 淘宝这类，不再全屏打开，而是直接开成小窗。\n\n「搜索框点不动时自动回桌面调键盘」：面板里点搜索框如果等不到系统键盘（前台 App 占着键盘），会把那个 App 挂起一下、把键盘让出来。\n\n把手可以上下拖动换位置；往屏幕里面一划直接打开 App 面板。"]];
 
-        // ===== 3. 小窗 =====
         [specs addObject:[self group:@"小窗"
                               footer:@"只影响之后新开的小窗；已有小窗拖右下角即可等比例缩放。"]];
-        [specs addObject:[self sliderRow:@"宽度占屏比" key:@"SFWindowWidthRatio"
-                                fallback:0.62 min:0.3 max:0.95 interval:0.01]];
-        [specs addObject:[self switchRow:@"键盘 / 相机独立图层" key:@"SFEnableExternalLayerWindow" fallback:YES]];
-        [specs addObject:[self switchRow:@"小窗压过一切（会挡住授权弹窗）" key:@"SFHighWindowLevel" fallback:NO]];
-        [specs addObject:[self switchRow:@"关闭小窗时结束 App" key:@"SFKillAppOnClose" fallback:NO]];
-        [specs addObject:[self segmentRow:@"最多同时小窗" key:@"SFMaxWindows"
-                                   values:[NSArray arrayWithObjects:
-                                           [NSNumber numberWithInt:3],
-                                           [NSNumber numberWithInt:4],
-                                           [NSNumber numberWithInt:5], nil]
-                                   titles:[NSArray arrayWithObjects:@"3 个", @"4 个", @"5 个", nil]
-                                 fallback:[NSNumber numberWithInt:5]]];
-        [specs addObject:[self segmentRow:@"缩小时的图标位置" key:@"SFMinimizeTopRight"
-                                   values:[NSArray arrayWithObjects:
-                                           [NSNumber numberWithInt:1],
-                                           [NSNumber numberWithInt:0], nil]
-                                   titles:[NSArray arrayWithObjects:@"右上角", @"左上角", nil]
-                                 fallback:[NSNumber numberWithInt:1]]];
-        [specs addObject:[self infoRow:@"关于小窗与相机"
-                                  text:@"小窗比例和屏幕完全一致，App 画面铺满、没有黑边，所以只调宽度。\n\n"
-                                       @"键盘 / 相机独立图层：键盘必须放到独立窗口才不会在卡片里被裁掉，默认开。相机预览走卡片本身，跟着小窗一起缩放。\n\n"
-                                       @"相机能否使用由相机守护进程判定，插件只对「当前最上层小窗里的 App」把「后台可用相机」报成允许。\n\n"
-                                       @"「小窗压过一切」默认关。关着的时候，相机 / 麦克风 / 相册的授权弹窗才能压在小窗上面被点掉；开着会遮住这类弹窗。\n\n"
-                                       @"超过数量上限时自动收起最早打开的那个；面板里长按任意 App 可以「收藏」，收藏的 App 置顶单独一组。"]];
+        [specs addObject:[self sl:@"宽度占屏比" key:@"SFWindowWidthRatio" def:0.62 lo:0.3 hi:0.95 icon:@"sf_window.png"]];
+        [specs addObject:[self sw:@"键盘 / 相机独立图层" key:@"SFEnableExternalLayerWindow" def:YES icon:@"sf_window.png"]];
+        [specs addObject:[self sw:@"小窗压过一切（会挡住授权弹窗）" key:@"SFHighWindowLevel" def:NO icon:@"sf_window.png"]];
+        [specs addObject:[self sw:@"关闭小窗时结束 App" key:@"SFKillAppOnClose" def:NO icon:@"sf_window.png"]];
+        [specs addObject:[self seg:@"最多同时小窗" key:@"SFMaxWindows"
+                           values:[NSArray arrayWithObjects:[NSNumber numberWithInt:3], [NSNumber numberWithInt:4], [NSNumber numberWithInt:5], nil]
+                           titles:[NSArray arrayWithObjects:@"3 个", @"4 个", @"5 个", nil]
+                              def:[NSNumber numberWithInt:5] icon:@"sf_window.png"]];
+        [specs addObject:[self seg:@"缩小时的图标位置" key:@"SFMinimizeTopRight"
+                           values:[NSArray arrayWithObjects:[NSNumber numberWithInt:1], [NSNumber numberWithInt:0], nil]
+                           titles:[NSArray arrayWithObjects:@"右上角", @"左上角", nil]
+                              def:[NSNumber numberWithInt:1] icon:@"sf_mini.png"]];
+        [specs addObject:[self info:@"关于小窗" text:@"小窗比例和屏幕完全一致，App 画面铺满、没有黑边，所以只调宽度。\n\n键盘必须放到独立窗口才不会在卡片里被裁掉，默认开。\n\n「小窗压过一切」默认关。关着的时候，相机 / 麦克风 / 相册授权弹窗才能压在小窗上面被点掉。\n\n超过数量上限时自动收起最早打开的那个。"]];
 
-        // ===== 4. 缩小图标 =====
         [specs addObject:[self group:@"缩小图标"
                               footer:@"收纳后图标从屏幕上消失，不再挡着别的 App；点右缘把手打开面板，被收起的 App 排在最上面一条。"]];
-        [specs addObject:[self sliderRow:@"图标大小" key:@"SFMinimizedIconSize"
-                                fallback:52 min:36 max:84 interval:1]];
-        [specs addObject:[self segmentRow:@"无操作自动收纳" key:@"SFMinimizedIconAutoHideDelay"
-                                   values:[NSArray arrayWithObjects:
-                                           [NSNumber numberWithInt:0],
-                                           [NSNumber numberWithInt:1],
-                                           [NSNumber numberWithInt:5],
-                                           [NSNumber numberWithInt:10],
-                                           [NSNumber numberWithInt:30],
-                                           [NSNumber numberWithInt:60],
-                                           [NSNumber numberWithInt:-1], nil]
-                                   titles:[NSArray arrayWithObjects:@"关", @"1 秒", @"5 秒", @"10 秒", @"30 秒", @"60 秒", @"自定义", nil]
-                                 fallback:[NSNumber numberWithInt:10]]];
-        [specs addObject:[self sliderRow:@"自定义收纳秒数" key:@"SFMinimizedIconAutoHideCustom"
-                                fallback:15 min:1 max:300 interval:1]];
-        [specs addObject:[self infoRow:@"关于缩小图标"
-                                  text:@"图标大小改完立即生效，已经缩小的图标也会跟着变。\n\n"
-                                       @"「自定义」：先把上面拨到「自定义」，再用下面那行调秒数（1–300）。\n\n"
-                                       @"图标可以上下拖动，位置会被记住。"]];
+        [specs addObject:[self sl:@"图标大小" key:@"SFMinimizedIconSize" def:52 lo:36 hi:84 icon:@"sf_mini.png"]];
+        [specs addObject:[self seg:@"无操作自动收纳" key:@"SFMinimizedIconAutoHideDelay"
+                           values:[NSArray arrayWithObjects:[NSNumber numberWithInt:0], [NSNumber numberWithInt:1], [NSNumber numberWithInt:5], [NSNumber numberWithInt:10], [NSNumber numberWithInt:30], [NSNumber numberWithInt:60], [NSNumber numberWithInt:-1], nil]
+                           titles:[NSArray arrayWithObjects:@"关", @"1 秒", @"5 秒", @"10 秒", @"30 秒", @"60 秒", @"自定义", nil]
+                              def:[NSNumber numberWithInt:10] icon:@"sf_mini.png"]];
+        [specs addObject:[self sl:@"自定义收纳秒数" key:@"SFMinimizedIconAutoHideCustom" def:15 lo:1 hi:300 icon:@"sf_mini.png"]];
+        [specs addObject:[self info:@"关于缩小图标" text:@"图标大小改完立即生效，已经缩小的图标也会跟着变。\n\n「自定义」：先把上面拨到「自定义」，再用下面那行调秒数（1–300）。\n\n图标可以上下拖动，位置会被记住。"]];
 
-        // ===== 5. 维护 =====
-        [specs addObject:[self group:@"维护"
-                              footer:@"设置写在同一份 plist，插件实时读取。换唤出方式后如果没反应，注销一次 SpringBoard。"]];
-        [specs addObject:[self infoRow:@"关于 MuziSplit"
-                                  text:[NSString stringWithFormat:@"版本 %@\n\n设置文件：%@\n日志：/var/mobile/Library/Caches/SplitFloat.log\n\n面板为原生模块化布局（系统分组卡片），只保留稳定实现，不含任何授权或第三方代码。",
-                                       kSFVersion, SFPrimaryPath()]]];
-        [specs addObject:[self buttonRow:@"恢复默认值" action:@selector(resetSettings:)]];
-        [specs addObject:[self buttonRow:@"注销 SpringBoard" action:@selector(respringDevice:)]];
+        [specs addObject:[self group:@"玩法与手势"
+                              footer:@"唤出\n· 点屏幕右缘把手 → App 面板（长按把手直达设置）\n· 桌面多指双击 → App 面板\n· 桌面长按任意 App 图标 → 「悬浮启动」\n\n小窗上\n· 顶部细条轻点 → 切回原生全屏；拖动 → 移动\n· 右上角 × → 缩成图标\n· 卡片任意位置按下 → 立刻置顶\n· 底部上划超过一半 → 关闭（跟手，不用松手）\n· 右下角斜箭头拖动 → 等比例缩放\n· 双指长按 → 直接关闭\n\n缩小后的图标\n· 上下拖动 → 挪位置；轻点 → 还原；长按 → 关闭"]];
+
+        [specs addObject:[self group:@"关于 MuziSplit"
+                              footer:[NSString stringWithFormat:@"版本 %@\n设置文件：%@\n日志：/var/mobile/Library/Caches/SplitFloat.log",
+                                      kSFVersion, SFPrimaryPath()]]];
+        [specs addObject:[self button:@"恢复默认值" action:@selector(resetSettings:) icon:@"sf_info.png"]];
+        [specs addObject:[self button:@"注销 SpringBoard" action:@selector(respringDevice:) icon:@"sf_info.png"]];
 
         _specifiers = specs;
     }
     return _specifiers;
+}
+
+#pragma mark - 渐变 Hero
+
+- (UIView *)heroView {
+    CGFloat width = self.view.bounds.size.width - 40.0;
+    if (width <= 0) width = 340.0;
+
+    UIView *hero = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 150)];
+    hero.layer.cornerRadius = 22.0;
+    if (@available(iOS 13.0, *)) hero.layer.cornerCurve = kCACornerCurveContinuous;
+    hero.layer.masksToBounds = YES;
+
+    CAGradientLayer *grad = [CAGradientLayer layer];
+    grad.frame = hero.bounds;
+    grad.colors = [NSArray arrayWithObjects:(id)SFAccent.CGColor, (id)SFAccent2.CGColor, nil];
+    grad.startPoint = CGPointMake(0, 0);
+    grad.endPoint = CGPointMake(1, 1);
+    [hero.layer addSublayer:grad];
+
+    UIView *iconTile = [[UIView alloc] initWithFrame:CGRectMake(20, 22, 46, 46)];
+    iconTile.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.22];
+    iconTile.layer.cornerRadius = 12.0;
+    if (@available(iOS 13.0, *)) iconTile.layer.cornerCurve = kCACornerCurveContinuous;
+    [hero addSubview:iconTile];
+
+    UIImageView *glyph = [[UIImageView alloc] initWithFrame:CGRectMake(11, 11, 24, 24)];
+    if ([UIImage respondsToSelector:@selector(systemImageNamed:)]) {
+        glyph.image = [UIImage systemImageNamed:@"rectangle.on.rectangle"];
+        glyph.tintColor = [UIColor whiteColor];
+    }
+    [iconTile addSubview:glyph];
+
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(78, 20, width - 100, 30)];
+    title.text = @"MuziSplit";
+    title.font = [UIFont systemFontOfSize:24 weight:UIFontWeightBold];
+    title.textColor = [UIColor whiteColor];
+    [hero addSubview:title];
+
+    UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(78, 50, width - 100, 18)];
+    sub.text = @"悬浮多窗 · 实时画面";
+    sub.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+    sub.textColor = [UIColor colorWithWhite:1.0 alpha:0.85];
+    [hero addSubview:sub];
+
+    NSArray *chips = [NSArray arrayWithObjects:
+                      [NSString stringWithFormat:@"v%@", kSFVersion], @"已安装", @"即时生效", nil];
+    CGFloat x = 20.0;
+    for (NSString *text in chips) {
+        CGFloat w = [text sizeWithAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold]}].width + 24.0;
+        if (x + w > width - 12) break;
+        UIView *chip = [[UIView alloc] initWithFrame:CGRectMake(x, 88, w, 26)];
+        chip.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.20];
+        chip.layer.cornerRadius = 13.0;
+        if (@available(iOS 13.0, *)) chip.layer.cornerCurve = kCACornerCurveContinuous;
+        UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(12, 0, w - 24, 26)];
+        l.text = text;
+        l.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+        l.textColor = [UIColor whiteColor];
+        [chip addSubview:l];
+        [hero addSubview:chip];
+        x += w + 8.0;
+    }
+
+    UIView *wrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 166)];
+    CGRect f = hero.frame;
+    f.origin.x = 20.0;
+    f.origin.y = 8.0;
+    hero.frame = f;
+    [wrap addSubview:hero];
+    return wrap;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    UITableView *tv = nil;
+    if ([self respondsToSelector:@selector(table)]) tv = [self table];
+    if (!tv) {
+        for (UIView *v in self.view.subviews) {
+            if ([v isKindOfClass:[UITableView class]]) { tv = (UITableView *)v; break; }
+        }
+    }
+    if (tv) {
+        tv.tableHeaderView = [self heroView];
+        tv.backgroundColor = [UIColor colorWithRed:0.95 green:0.95 blue:0.97 alpha:1.0];
+    }
+    if ([self respondsToSelector:@selector(setTitle:)]) self.title = @"MuziSplit";
+}
+
+#pragma mark - 分组标题
+
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    return 42.0;
+}
+
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    NSArray *meta = SFGroupMeta();
+    if (section < 0 || section >= (NSInteger)meta.count) return nil;
+
+    NSArray *item = [meta objectAtIndex:section];
+    UIView *view = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tableView.bounds.size.width, 42)];
+    CGFloat left = 32.0;
+
+    UIImageView *icon = [[UIImageView alloc] initWithFrame:CGRectMake(left, 13, 16, 16)];
+    if ([UIImage respondsToSelector:@selector(systemImageNamed:)]) {
+        icon.image = [UIImage systemImageNamed:[item objectAtIndex:0]];
+        icon.tintColor = [item objectAtIndex:1];
+    }
+    [view addSubview:icon];
+
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(left + 22, 10, view.bounds.size.width - left - 30, 22)];
+    label.text = [item objectAtIndex:2];
+    label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    label.textColor = [item objectAtIndex:1];
+    [view addSubview:label];
+    return view;
 }
 
 #pragma mark - 动作
@@ -318,9 +374,7 @@ static void SFRespring(void) {
 - (void)resetSettings:(id)sender {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray *paths = [NSArray arrayWithObjects:SFPrimaryPath(), SF_SETTINGS_RELATIVE, nil];
-    for (NSString *path in paths) {
-        [fm removeItemAtPath:path error:NULL];
-    }
+    for (NSString *path in paths) [fm removeItemAtPath:path error:NULL];
     notify_post(SF_SETTINGS_NOTIFY);
     _specifiers = nil;
     [self reloadSpecifiers];
