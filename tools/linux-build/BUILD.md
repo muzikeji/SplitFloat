@@ -12,8 +12,11 @@ Apple 的 Xcode 链接器会给 ObjC 结构体里的指针补 ptrauth 签名参�
 | `__cfstring` 的 isa（bind） | 1 | 2 | 1 | `0x6AE1`（字符串指针本身保持普通） |
 | `__objc_const` 的 baseMethods | 1 | 2 | 1 | `0xC310`（clang 会自己发，无需补） |
 | metaclass 的 `isa`（bind） | 1 | 2 | 1 | `0x6AE1` |
-| `__objc_classrefs` 各项 | 1 | 2 | 1 | `0x6AE1` |
+| `__objc_classrefs` 各项 | **0（必须普通指针）** | - | - | - |
 | `__objc_superrefs` / `__objc_protolist` | 0 | - | - | -（Apple 也是普通指针） |
+
+> 注意：`__objc_classrefs` **不能**签名。clang 生成的是 `ldr x0, [classref]` 后直接 `objc_msgSend`，
+> 中间没有任何认证动作；写成带 PAC 的指针后会被当成非法对象 -> `objc_msgSend +8` 段错误（3.9.6 实测）。
 
 Linux 侧 clang/ld64 产出的二进制里这些位全是 0。于是 iOS 上 objc 在
 `readClass()` 里对这个 isa 做 ptrauth 认证时拿到被破坏的指针 →

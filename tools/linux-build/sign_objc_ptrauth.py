@@ -131,9 +131,8 @@ def patch_slice(buf, base, label):
         want[m] = DIV_ISA                      # metaclass 的 isa
         want[m+8] = DIV_SUPER                  # metaclass 的 superclass
     for sg, sn, a, sz in secs:
-        if sn == '__objc_classrefs':
-            for k in range(sz//8):
-                want[a+k*8] = DIV_ISA
+        # __objc_classrefs 必须保持普通指针：clang 直接 ldr 出来后立刻 msgSend，
+        # 没有认证动作，写成签名指针反而会把 PAC 位当成地址用（3.9.6 就是这么崩的）。
         if sn == '__cfstring':
             for k in range(sz//8):
                 v = slot.get(a+k*8)
