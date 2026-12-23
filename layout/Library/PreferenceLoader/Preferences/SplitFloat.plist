@@ -4,18 +4,12 @@
 <dict>
 	<key>entry</key>
 	<dict>
-		<key>bundle</key>
-		<string>SplitFloatPrefs</string>
-		<key>bundlePath</key>
-		<string>/Library/PreferenceBundles/SplitFloatPrefs.bundle</string>
 		<key>cell</key>
 		<string>PSLinkCell</string>
-		<key>detail</key>
-		<string>PSListController</string>
-		<key>isController</key>
-		<true/>
 		<key>label</key>
 		<string>MuziSplit</string>
+		<key>icon</key>
+		<string>/Library/PreferenceLoader/Preferences/MuziSplit.png</string>
 	</dict>
 </dict>
 </plist>

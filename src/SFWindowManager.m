@@ -96,7 +96,11 @@
                   @([SFPreferences integerForKey:@"SFSummonTouchCount" fallback:3]));
         [self ensureUsableEntryPoint];
         [[SFEdgeHandleWindow sharedHandle] install];
-        [self showLoadBanner];
+        // 加载横幅默认关闭：每次注销都弹「已加载」很烦，只有显式把
+        // SFShowLoadBanner 打开时才会闪一下（调试用）。
+        if ([SFPreferences boolForKey:@"SFShowLoadBanner" fallback:NO]) {
+            [self showLoadBanner];
+        }
 
         // 也可以挂在 SpringBoard 主窗口上，桌面任意位置都能唤出
         UIView *reference = SFFixedReferenceView();

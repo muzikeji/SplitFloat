@@ -10,7 +10,24 @@
 @property (nonatomic) CGPoint panStartCenter;
 @property (nonatomic) CGPoint panStartPoint;
 @property (nonatomic) BOOL swipedInward;
+@property (nonatomic) BOOL onLeft;
 @end
+
+// 把手窗口的根控制器：强制竖屏，窗口就不跟着 App 的方向一起转了，
+// 把手永远贴在物理屏幕的左右边缘（不再随重力/界面方向飘）。
+@interface SFHandleRootViewController : UIViewController
+@end
+@implementation SFHandleRootViewController
+- (BOOL)shouldAutorotate { return NO; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskPortrait; }
+- (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation { return UIInterfaceOrientationPortrait; }
+@end
+
+// 贴左边还是右边：SFEdgeHandleSide = "left" / "right"（默认右边）
+static BOOL SFHandlePrefersLeft(void) {
+    NSString *side = [SFPreferences stringForKey:@"SFEdgeHandleSide" fallback:@"right"];
+    return [side isEqualToString:@"left"];
+}
 
 static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
     if (hex.length == 0) return fallback;
@@ -53,7 +70,8 @@ static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
     CGSize screen = SFScreenBounds().size;
     // 可见把手很细，但触摸区给到 44pt 宽，避免「点了没反应」
     CGFloat hitWidth = 44.0;
-    CGRect frame = CGRectMake(screen.width - hitWidth,
+    BOOL onLeft = SFHandlePrefersLeft();
+    CGRect frame = CGRectMake(onLeft ? 0.0 : (screen.width - hitWidth),
                               (screen.height - SFEdgeHandleHeight) / 2.0,
                               hitWidth,
                               SFEdgeHandleHeight);
@@ -69,7 +87,8 @@ static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
     self.frame = frame;
     self.windowLevel = SFWindowLevelHandle;   // 高于小窗与选择器，避免被遮住
     self.backgroundColor = [UIColor clearColor];
-    self.rootViewController = [[UIViewController alloc] init];
+    self.onLeft = onLeft;
+    self.rootViewController = [[SFHandleRootViewController alloc] init];
     self.rootViewController.view.backgroundColor = [UIColor clearColor];
     self.hidden = YES;
 
@@ -79,7 +98,7 @@ static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
 
 - (void)buildPill {
     CGFloat hitWidth = self.bounds.size.width;
-    _pill = [[UIView alloc] initWithFrame:CGRectMake(hitWidth - SFEdgeHandleWidth - SFEdgeHandleRightInset,
+    _pill = [[UIView alloc] initWithFrame:CGRectMake(self.onLeft ? SFEdgeHandleRightInset : (hitWidth - SFEdgeHandleWidth - SFEdgeHandleRightInset),
                                                      0,
                                                      SFEdgeHandleWidth,
                                                      SFEdgeHandleHeight)];
@@ -90,7 +109,7 @@ static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
     _pill.userInteractionEnabled = NO;
     [self.rootViewController.view addSubview:_pill];
 
-    UIImageView *glyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.left"]];
+    UIImageView *glyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:self.onLeft ? @"chevron.right" : @"chevron.left"]];
     glyph.tintColor = [UIColor colorWithWhite:1.0 alpha:0.75];
     glyph.contentMode = UIViewContentModeCenter;
     glyph.alpha = 0.9;
@@ -168,15 +187,23 @@ static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
     CGFloat height = enabled ? SFEdgeHandleHeight : 26.0;
     CGFloat hitWidth = self.bounds.size.width;
 
+    self.onLeft = SFHandlePrefersLeft();
     self.hidden = NO;
     self.alpha = enabled ? alpha : 0.22;
 
-    self.pill.frame = CGRectMake(hitWidth - width - SFEdgeHandleRightInset,
+    CGSize screen = SFScreenBounds().size;
+    CGRect frame = self.frame;
+    frame.origin.x = self.onLeft ? 0.0 : (screen.width - frame.size.width);
+    frame.origin.y = (screen.height - frame.size.height) / 2.0;
+    self.frame = frame;
+
+    self.pill.frame = CGRectMake(self.onLeft ? SFEdgeHandleRightInset : (hitWidth - width - SFEdgeHandleRightInset),
                                  (self.bounds.size.height - height) / 2.0,
                                  width,
                                  height);
     self.pill.layer.cornerRadius = width / 2.0;
     UIImageView *glyph = [self.pill viewWithTag:2001];
+    glyph.image = [UIImage systemImageNamed:self.onLeft ? @"chevron.right" : @"chevron.left"];
     glyph.hidden = !enabled;
 }
 
@@ -218,7 +245,8 @@ static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
             CGFloat dy = point.y - self.panStartPoint.y;
 
             // 从屏幕边缘往屏幕里面滑 → 直接展开面板（把手本身只有几个点宽，纯点击不好按）
-            if (!self.swipedInward && dx < -28.0 && fabs(dy) < 30.0) {
+            CGFloat inward = self.onLeft ? dx : -dx;   // 往屏幕中心划
+            if (!self.swipedInward && inward > 28.0 && fabs(dy) < 30.0) {
                 self.swipedInward = YES;
                 [UIView animateWithDuration:0.12 animations:^{
                     self.alpha = 0.9;
