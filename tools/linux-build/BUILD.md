@@ -2,8 +2,15 @@
 
 ## 为什么需要这些脚本
 
-Apple 的 Xcode 链接器会把 **ObjC class 的 `isa` 指针**签成
-`auth=1, key=2 (ptrauth_key_objc_isa), addrDiv=1, diversity=0x6AE1`（所有 class、所有 Apple 构建的 arm64e 二进制里都是这组常量）。
+Apple 的 Xcode 链接器会给 ObjC 结构体里的指针补 ptrauth 签名参数（对照 3.8.1 真机可用二进制的全部 18 个 class 得到）：
+
+| 槽位 | auth | key | addrDiv | diversity |
+|---|---|---|---|---|
+| class 的 `isa`（rebase） | 1 | 2 | 1 | `0x6AE1` |
+| class 的 `superclass`（bind） | 1 | 2 | 1 | `0xB5AB` |
+| metaclass 的 `isa`（bind） | 1 | 2 | 1 | `0x6AE1` |
+| `__objc_classrefs` 各项 | 1 | 2 | 1 | `0x6AE1` |
+| `__objc_superrefs` / `__objc_protolist` | 0 | - | - | -（Apple 也是普通指针） |
 
 Linux 侧 clang/ld64 产出的二进制里这些位全是 0。于是 iOS 上 objc 在
 `readClass()` 里对这个 isa 做 ptrauth 认证时拿到被破坏的指针 →
@@ -18,13 +25,13 @@ cd SplitFloat
 make clean && make package THEOS_PACKAGE_SCHEME=roothide FINALPACKAGE=1 -j2
 
 # 关键：签名 isa 槽（必须在 ldid 之前）
-python3 tools/linux-build/sign_objc_isa.py \
+python3 tools/linux-build/sign_objc_ptrauth.py \
   prefs/.theos/obj/SplitFloatPrefs.bundle/SplitFloatPrefs
 # 然后重新签名
 ldid -S prefs/.theos/obj/SplitFloatPrefs.bundle/SplitFloatPrefs
 ```
 
-`sign_objc_isa.py` 只改 `__objc_classlist` 里每个 class 结构体的第一个 8 字节
+`sign_objc_ptrauth.py` 只改 `__objc_classlist` 里每个 class 结构体的第一个 8 字节
 （isa 槽），保留 target / next 位，只写入 key=2、addrDiv=1、diversity=0x6AE1。
 patch 后必须重新 `ldid -S`，否则签名失效。
 
@@ -33,7 +40,7 @@ patch 后必须重新 `ldid -S`，否则签名失效。
 ```bash
 python3 tools/linux-build/objc_check.py <二进制> 3.9.4
 ```
-期望：`classes resolved OK: N`（N = class 个数），并且逐个 isa 槽为
+期望：21 个槽（7 isa + 7 super + 7 meta.isa）全部 `auth=1 key=2 addrdiv=1`，classrefs 全部 `0x6AE1`；`classes resolved OK: N`（N = class 个数），并且逐个 isa 槽为
 `auth=1 key=2 addrdiv=1 div=0x6ae1`。
 
 ## 其它已知坑（别再试）
