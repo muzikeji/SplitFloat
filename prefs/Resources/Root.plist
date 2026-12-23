@@ -10,7 +10,7 @@
 			<key>cell</key>
 			<string>PSGroupSpecifier</string>
 			<key>label</key>
-			<string>唤出方式</string>
+			<string>🎛 唤出方式</string>
 			<key>footerText</key>
 			<string>把手和手势至少留一个：把手全关时会退成几乎看不见的小点，仍可点开。改动即时生效。</string>
 		</dict>
@@ -180,7 +180,7 @@
 			<key>cell</key>
 			<string>PSGroupSpecifier</string>
 			<key>label</key>
-			<string>小窗</string>
+			<string>🪟 小窗</string>
 			<key>footerText</key>
 			<string>只影响之后新开的小窗；已有小窗拖右下角即可等比例缩放。</string>
 		</dict>
@@ -312,7 +312,7 @@
 			<key>cell</key>
 			<string>PSGroupSpecifier</string>
 			<key>label</key>
-			<string>缩小图标</string>
+			<string>🗂 缩小图标</string>
 			<key>footerText</key>
 			<string>收纳后图标从屏幕上消失，不再挡着别的 App；点右缘把手打开面板，被收起的 App 排在最上面一条。</string>
 		</dict>
@@ -400,7 +400,7 @@
 			<key>cell</key>
 			<string>PSGroupSpecifier</string>
 			<key>label</key>
-			<string>玩法与手势</string>
+			<string>👆 玩法与手势</string>
 			<key>footerText</key>
 			<string>唤出
 · 点屏幕右缘把手 → App 面板（长按把手直达设置）
@@ -422,7 +422,7 @@
 			<key>cell</key>
 			<string>PSGroupSpecifier</string>
 			<key>label</key>
-			<string>关于 MuziSplit</string>
+			<string>ℹ️ 关于 MuziSplit</string>
 			<key>footerText</key>
 			<string>版本 4.0.0
 设置文件：/var/mobile/Library/Preferences/com.muzikeji.splitfloat.prefs.plist

@@ -5,11 +5,13 @@
 	<key>entry</key>
 	<dict>
 		<key>bundle</key>
-		<string>SplitFloatPrefs</string>
+		<string>/Library/PreferenceBundles/SplitFloatPrefs.bundle</string>
+		<key>bundlePath</key>
+		<string>/Library/PreferenceBundles/SplitFloatPrefs.bundle</string>
 		<key>cell</key>
 		<string>PSLinkCell</string>
 		<key>detail</key>
-		<string>SFRootListController</string>
+		<string>PSListController</string>
 		<key>isController</key>
 		<true/>
 		<key>label</key>
