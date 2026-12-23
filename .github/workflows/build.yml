@@ -1,7 +1,7 @@
 name: Build
 
-# 为什么必须 macOS：Linux 的 clang + cctools ld64 产出的 arm64e ObjC 元数据缺 Apple 链
-# 才有的 ptrauth 签名，真机上设置面板点开必崩。这里用 Apple 工具链出包。
+# 全部产物都在 Apple 工具链下编译：tweak（SplitFloat.dylib）、设置面板 bundle、
+# 相机 / URL 两个子 tweak。Linux 侧出不来可用的 arm64e ObjC 元数据，所以必须 macOS。
 on:
   push:
     branches: [ main ]
@@ -9,10 +9,15 @@ on:
       - '**.md'
   workflow_dispatch:
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Theos build (Apple toolchain)
     runs-on: macos-14
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -38,7 +43,8 @@ jobs:
           VER=$(xcrun --sdk iphoneos --show-sdk-version)
           [ -e "$THEOS/sdks/iPhoneOS${VER}.sdk" ] || ln -s "$SDK" "$THEOS/sdks/iPhoneOS${VER}.sdk"
           echo "THEOS=$THEOS" >> $GITHUB_ENV
-          echo "using $SDK"
+          echo "SDK=$SDK (iOS $VER)"
+          xcodebuild -version
 
       - name: Setup tools
         run: |
@@ -49,49 +55,34 @@ jobs:
           command -v xz >/dev/null || brew install xz
           command -v make >/dev/null || brew install make
           echo "$(brew --prefix)/opt/make/libexec/gnubin" >> $GITHUB_PATH
-          which ldid && ldid -h 2>&1 | head -2 || true
-          which dpkg-deb
+          make --version | head -1
+          dpkg-deb --version | head -1
 
-      - name: Build prefs bundle
+      - name: Build package
         run: |
           set -e
-          cd prefs
+          export PATH="$(brew --prefix)/opt/make/libexec/gnubin:$PATH"
           make clean || true
-          make THEOS_PACKAGE_SCHEME=roothide FINALPACKAGE=1 -j$(sysctl -n hw.ncpu)
-          ls -l .theos/obj/SplitFloatPrefs.bundle/
-          lipo -info .theos/obj/SplitFloatPrefs.bundle/SplitFloatPrefs
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide -j$(sysctl -n hw.ncpu)
 
-      - name: Package deb (3.8.1 dylibs + new prefs)
+      - name: Inspect output
         run: |
           set -e
-          VERSION=$(grep '^Version:' control | awk '{print $2}')
-          WORK=$RUNNER_TEMP/pkg
-          rm -rf "$WORK"; mkdir -p "$WORK"
-          dpkg-deb -x vendor/MuziSplit-roothide-3.8.1.deb "$WORK"
-          dpkg-deb -e vendor/MuziSplit-roothide-3.8.1.deb "$WORK/DEBIAN"
-          rm -rf "$WORK/Library/PreferenceBundles/SplitFloatPrefs.bundle"
-          mkdir -p "$WORK/Library/PreferenceBundles"
-          cp -R prefs/.theos/obj/SplitFloatPrefs.bundle "$WORK/Library/PreferenceBundles/"
-          sed -i '' "s/^Version: .*/Version: $VERSION/" "$WORK/DEBIAN/control"
-          mkdir -p dist
-          dpkg-deb -Z xz -b "$WORK" "dist/MuziSplit-roothide-${VERSION}.deb"
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
-          dpkg-deb -c "dist/MuziSplit-roothide-${VERSION}.deb" | grep -i pref
+          ls -l packages/ || true
+          DEB=$(ls -t packages/*.deb | head -1)
+          echo "DEB=$DEB" >> $GITHUB_ENV
+          dpkg-deb -I "$DEB"
+          echo "--- 内容 ---"
+          dpkg-deb -c "$DEB"
+          echo "--- 架构 ---"
+          T=$(mktemp -d); dpkg-deb -x "$DEB" "$T"
+          find "$T" -type f \( -name '*.dylib' -o -name 'SplitFloatPrefs' \) | while read f; do
+            echo "$f -> $(lipo -info "$f" 2>&1)"; done
+          rm -rf "$T"
 
       - name: Upload deb
         uses: actions/upload-artifact@v4
         with:
           name: MuziSplit-deb
-          path: dist/*.deb
+          path: packages/*.deb
           if-no-files-found: error
-
-      - name: Attach to release
-        if: success()
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.VERSION }}-${{ github.run_number }}
-          name: MuziSplit ${{ env.VERSION }}
-          files: dist/*.deb
-          generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
