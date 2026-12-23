@@ -1,0 +1,58 @@
+workflows:
+  muzisplit-prefs:
+    name: MuziSplit prefs (Apple toolchain)
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: latest
+      vars:
+        THEOS: $CM_BUILD_DIR/theos
+
+    scripts:
+      - name: 准备 theos 与 iphoneos SDK
+        script: |
+          set -e
+          if [ ! -d "$THEOS/makefiles" ]; then
+            git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
+          fi
+          mkdir -p "$THEOS/sdks"
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          VER=$(xcrun --sdk iphoneos --show-sdk-version)
+          ln -sfn "$SDK" "$THEOS/sdks/iPhoneOS${VER}.sdk"
+          echo "SDK=$SDK"
+
+      - name: 安装打包工具
+        script: |
+          set -e
+          brew install make ldid xz dpkg || brew install make ldid xz
+          export PATH="$(brew --prefix)/opt/make/libexec/gnubin:$PATH"
+          which ldid dpkg-deb || true
+
+      - name: 编译 prefs bundle（Apple 工具链）
+        script: |
+          set -e
+          export PATH="$(brew --prefix)/opt/make/libexec/gnubin:$PATH"
+          cd prefs
+          make clean || true
+          make THEOS_PACKAGE_SCHEME=roothide FINALPACKAGE=1 -j$(sysctl -n hw.ncpu)
+          ls -l .theos/obj/SplitFloatPrefs.bundle/
+          lipo -info .theos/obj/SplitFloatPrefs.bundle/SplitFloatPrefs
+
+      - name: 打包 deb（3.8.1 的 dylib 骨架 + 新面板）
+        script: |
+          set -e
+          VERSION=$(grep '^Version:' control | awk '{print $2}')
+          WORK=$CM_BUILD_DIR/pkg
+          rm -rf "$WORK"; mkdir -p "$WORK"
+          dpkg-deb -x vendor/MuziSplit-roothide-3.8.1.deb "$WORK"
+          dpkg-deb -e vendor/MuziSplit-roothide-3.8.1.deb "$WORK/DEBIAN"
+          rm -rf "$WORK/Library/PreferenceBundles/SplitFloatPrefs.bundle"
+          mkdir -p "$WORK/Library/PreferenceBundles"
+          cp -R prefs/.theos/obj/SplitFloatPrefs.bundle "$WORK/Library/PreferenceBundles/"
+          sed -i '' "s/^Version: .*/Version: $VERSION/" "$WORK/DEBIAN/control"
+          mkdir -p dist
+          dpkg-deb -Z xz -b "$WORK" "dist/MuziSplit-roothide-${VERSION}.deb"
+          dpkg-deb -c "dist/MuziSplit-roothide-${VERSION}.deb" | grep -i pref
+
+    artifacts:
+      - dist/*.deb
