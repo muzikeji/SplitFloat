@@ -123,7 +123,7 @@ static NSArray *SFGroupMeta(void) {
 
 - (PSSpecifier *)row:(NSString *)title
                 key:(NSString *)key
-               cell:(NSString *)cell
+               cell:(PSCellType)cellType
             default:(id)def
                icon:(NSString *)icon
              extras:(NSDictionary *)extras {
@@ -132,7 +132,7 @@ static NSArray *SFGroupMeta(void) {
                                                           set:@selector(setPreferenceValue:specifier:)
                                                           get:@selector(readPreferenceValue:)
                                                        detail:nil
-                                                         cell:NSClassFromString(cell)
+                                                     cell:cellType
                                                          edit:nil];
     if (!spec) return nil;
     [spec setProperty:key forKey:@"key"];
@@ -143,11 +143,11 @@ static NSArray *SFGroupMeta(void) {
 }
 
 - (PSSpecifier *)sw:(NSString *)title key:(NSString *)key def:(BOOL)def icon:(NSString *)icon {
-    return [self row:title key:key cell:@"PSSwitchCell" default:[NSNumber numberWithBool:def] icon:icon extras:nil];
+    return [self row:title key:key cell:PSSwitchCell default:[NSNumber numberWithBool:def] icon:icon extras:nil];
 }
 
 - (PSSpecifier *)sl:(NSString *)title key:(NSString *)key def:(double)def lo:(double)lo hi:(double)hi icon:(NSString *)icon {
-    return [self row:title key:key cell:@"PSSliderCell"
+    return [self row:title key:key cell:PSSliderCell
              default:[NSNumber numberWithDouble:def] icon:icon
               extras:[NSDictionary dictionaryWithObjectsAndKeys:
                       [NSNumber numberWithDouble:lo], @"min",
@@ -157,7 +157,7 @@ static NSArray *SFGroupMeta(void) {
 
 - (PSSpecifier *)seg:(NSString *)title key:(NSString *)key
               values:(NSArray *)values titles:(NSArray *)titles def:(id)def icon:(NSString *)icon {
-    PSSpecifier *spec = [self row:title key:key cell:@"PSSegmentCell" default:def icon:icon extras:nil];
+    PSSpecifier *spec = [self row:title key:key cell:PSSegmentCell default:def icon:icon extras:nil];
     if ([spec respondsToSelector:@selector(setValues:titles:)]) {
         [spec setValues:values titles:titles];
     }
@@ -166,7 +166,7 @@ static NSArray *SFGroupMeta(void) {
 
 - (PSSpecifier *)info:(NSString *)title text:(NSString *)text {
     PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title target:self set:nil get:nil
-                                                       detail:nil cell:NSClassFromString(@"PSButtonCell") edit:nil];
+                                                       detail:nil cell:PSButtonCell edit:nil];
     [spec setButtonAction:@selector(showInfo:)];
     [spec setProperty:text forKey:@"SFInfoText"];
     return spec;
@@ -174,7 +174,7 @@ static NSArray *SFGroupMeta(void) {
 
 - (PSSpecifier *)button:(NSString *)title action:(SEL)action icon:(NSString *)icon {
     PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:title target:self set:nil get:nil
-                                                       detail:nil cell:NSClassFromString(@"PSButtonCell") edit:nil];
+                                                       detail:nil cell:PSButtonCell edit:nil];
     [spec setButtonAction:action];
     if (icon) [spec setProperty:icon forKey:@"icon"];
     return spec;
