@@ -9,6 +9,7 @@
 #import "SFRootListController.h"
 #import "SFSettingsFile.h"
 #import <notify.h>
+#import <dlfcn.h>
 #import <signal.h>
 #import <sys/sysctl.h>
 #import <QuartzCore/QuartzCore.h>
@@ -25,12 +26,35 @@ static NSString *const kSFVersion = @"5.0.0";
 
 #pragma mark - 设置读写
 
+// roothide 下要拿到 .jbroot 根目录。这里不链接 libroothide（那是
+// @loader_path/.jbroot/usr/lib/libroothide.dylib，设置进程里解析不到会直接
+// 导致整个 bundle 载入失败），改成运行时 dlsym，拿不到就按自身路径上溯。
+static NSString *SFJBRoot(void) {
+    static NSString *root = nil;
+    if (root) return root;
+    char *(*jb)(const char *) = (char *(*)(const char *))dlsym(RTLD_DEFAULT, "jbroot");
+    if (jb) {
+        char *r = jb("/");
+        if (r) {
+            NSString *s = [NSString stringWithUTF8String:r];
+            if (s.length) { root = [s copy]; return root; }
+        }
+    }
+    Dl_info info;
+    if (dladdr((void *)&SFJBRoot, &info) && info.dli_fname) {
+        NSString *p = [NSString stringWithUTF8String:info.dli_fname];
+        for (int i = 0; i < 4 && p.length; i++) p = [p stringByDeletingLastPathComponent];
+        if (p.length) root = [p copy];
+    }
+    return root ?: @"";
+}
+
 static NSString *SFPrimaryPath(void) {
 #ifdef ROOTHIDE_BUILD
-    return jbroot(SF_SETTINGS_RELATIVE);
-#else
-    return SF_SETTINGS_RELATIVE;
+    NSString *r = SFJBRoot();
+    if (r.length) return [r stringByAppendingString:SF_SETTINGS_RELATIVE];
 #endif
+    return SF_SETTINGS_RELATIVE;
 }
 
 static NSMutableDictionary *SFLoad(void) {

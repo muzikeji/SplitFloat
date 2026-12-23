@@ -13,7 +13,7 @@ SplitFloatPrefs_CFLAGS = -fobjc-arc -w -I.. -I../src
 SplitFloatPrefs_LDFLAGS = -undefined dynamic_lookup
 
 ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
-SplitFloatPrefs_LIBRARIES += roothide
+# 不再链接 libroothide（改为运行时 dlsym，见 SFRootListController.m）
 SplitFloatPrefs_CFLAGS += -DROOTHIDE_BUILD
 endif
 
