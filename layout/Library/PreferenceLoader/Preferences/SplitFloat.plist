@@ -9,7 +9,9 @@
 		<key>cell</key>
 		<string>PSLinkCell</string>
 		<key>detail</key>
-		<string>Root</string>
+		<string>SFRootListController</string>
+		<key>isController</key>
+		<true/>
 		<key>label</key>
 		<string>MuziSplit</string>
 	</dict>
