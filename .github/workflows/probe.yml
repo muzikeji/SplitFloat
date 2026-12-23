@@ -2,11 +2,15 @@ name: Probe
 on:
   workflow_dispatch:
 jobs:
-  mac:
-    runs-on: macos-14
+  m13:
+    runs-on: macos-13
     steps:
-      - run: echo hello-macos && sw_vers
+      - run: echo hi13
+  m14l:
+    runs-on: macos-14-large
+    steps:
+      - run: echo hi14l
   linux:
     runs-on: ubuntu-latest
     steps:
-      - run: echo hello-linux
+      - run: echo hilinux
