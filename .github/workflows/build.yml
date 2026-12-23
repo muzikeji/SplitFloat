@@ -43,7 +43,11 @@ jobs:
       - name: Setup tools
         run: |
           set -e
-          brew install make ldid xz dpkg || brew install make ldid xz
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          command -v ldid >/dev/null || brew install ldid
+          command -v dpkg-deb >/dev/null || brew install dpkg
+          command -v xz >/dev/null || brew install xz
+          command -v make >/dev/null || brew install make
           echo "$(brew --prefix)/opt/make/libexec/gnubin" >> $GITHUB_PATH
           which ldid && ldid -h 2>&1 | head -2 || true
           which dpkg-deb
