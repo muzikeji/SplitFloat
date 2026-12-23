@@ -6,6 +6,12 @@
 	<dict>
 		<key>cell</key>
 		<string>PSLinkCell</string>
+		<key>bundle</key>
+		<string>SplitFloatPrefs</string>
+		<key>detail</key>
+		<string>PSListController</string>
+		<key>isController</key>
+		<true/>
 		<key>label</key>
 		<string>MuziSplit</string>
 		<key>icon</key>
