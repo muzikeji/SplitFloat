@@ -19,7 +19,7 @@
 #define SFAccent      [UIColor colorWithRed:1.00 green:0.36 blue:0.55 alpha:1.0]
 #define SFAccent2     [UIColor colorWithRed:0.63 green:0.36 blue:0.90 alpha:1.0]
 
-static NSString *const kSFVersion = @"5.1.3";
+static NSString *const kSFVersion = @"5.1.4";
 
 #pragma mark - 现场日志
 

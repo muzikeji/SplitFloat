@@ -23,6 +23,11 @@ UIView *SFFixedReferenceView(void);
 NSArray<UIWindow *> *SFAllWindows(void);
 
 CGRect  SFScreenBounds(void);
+// 当前物理方向是不是横屏（按设备方向判断，横屏游戏下为 YES）
+BOOL    SFDeviceIsLandscape(void);
+// 逻辑屏幕尺寸：竖屏就是屏幕尺寸，横屏时把宽高换过来。
+// 小窗的卡片比例、内容尺寸都以它为准，横屏时才能得到一块正常的横向卡片。
+CGSize  SFVirtualScreenSize(void);
 CGFloat SFTopInset(void);
 
 #ifdef __cplusplus

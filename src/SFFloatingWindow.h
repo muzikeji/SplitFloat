@@ -35,6 +35,9 @@
 - (void)swipeFinishWithOffset:(CGFloat)offset velocity:(CGFloat)velocity;
 - (void)swipeCloseFromCurrentOffset;              // 直接从当前位置飞出去并关闭
 
+/// 屏幕方向变化（进/出横屏）后按新方向重排卡片与 App 画面
+- (void)relayoutForScreenRotation;
+
 - (void)hideForMinimize;
 - (void)showFromMinimize;
 

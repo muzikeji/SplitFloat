@@ -39,6 +39,7 @@
 @property (nonatomic) NSTimeInterval swipeLastTime;
 @property (nonatomic) BOOL swipeTracking;
 @property (nonatomic) BOOL swipeVetoed;
+@property (nonatomic) BOOL lastLandscape;
 @end
 
 @interface SFWindowManager ()
@@ -68,6 +69,7 @@
         _minimizedIcons = [NSMutableDictionary dictionary];
         _summonViews = [NSHashTable weakObjectsHashTable];
         _summonGestures = [NSMutableArray array];
+        _lastLandscape = SFDeviceIsLandscape();
     }
     return self;
 }
@@ -84,6 +86,11 @@
     self.started = YES;
 
     SFLog(@"加载完成，等待 SpringBoard 就绪");
+    [[UIDevice currentDevice] beginGeneratingDeviceOrientationNotifications];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(handleDeviceOrientationChange:)
+                                                 name:UIDeviceOrientationDidChangeNotification
+                                               object:nil];
     [SFSceneRegistry installCameraHelperHeartbeat];
     [SFSceneRegistry broadcastURLInterceptState];
     // 插件重启时先把牌子清掉，避免上一次的授权残留
@@ -137,6 +144,33 @@
             [self restack];
         }];
     });
+}
+
+#pragma mark - 屏幕方向
+
+// 手机横过来（横屏游戏）时长边在横向：小窗要跟着变横卡片，里面的 App 画面也要按横向尺寸重排，
+// 否则卡片还是竖条、App 画面按竖屏渲染，手势坐标也被旋转过的窗口带偏。
+- (void)handleDeviceOrientationChange:(NSNotification *)note {
+    UIDeviceOrientation o = [UIDevice currentDevice].orientation;
+    if (o == UIDeviceOrientationUnknown ||
+        o == UIDeviceOrientationFaceUp ||
+        o == UIDeviceOrientationFaceDown) return;
+
+    // 只有「竖屏 ↔ 横屏」真的翻转时才重排，避免拿在手里轻微晃动就把卡片弹回默认位置
+    BOOL landscape = SFDeviceIsLandscape();
+    if (landscape == self.lastLandscape) return;
+    self.lastLandscape = landscape;
+
+    SFFileLog(@"设备方向变化：%ld 横屏=%@ virtual=%.0fx%.0f",
+              (long)o, SFDeviceIsLandscape() ? @"是" : @"否",
+              SFVirtualScreenSize().width, SFVirtualScreenSize().height);
+
+    for (NSString *bundleIdentifier in [self.openOrder copy]) {
+        SFFloatingWindow *window = self.windows[bundleIdentifier];
+        if (!window) continue;
+        [window relayoutForScreenRotation];
+    }
+    [[SFEdgeHandleWindow sharedHandle] applyPreferences];
 }
 
 // 加载成功横幅：只要 dylib 被 SpringBoard 加载，就会在桌面顶部闪一下。

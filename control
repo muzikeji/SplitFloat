@@ -1,6 +1,6 @@
 Package: com.muzikeji.splitfloat
 Name: MuziSplit
-Version: 5.1.3
+Version: 5.1.4
 Architecture: iphoneos-arm64
 Description: MuziSplit 是 iOS 16/17 的悬浮多窗插件：把任意 App 装进悬浮小窗实时运行，画面锁屏幕比例、四周无黑边，键盘/相机可用，最多五开，点任意位置置顶，底部上划关闭，缩成图标可拖动并在闲置后自动收纳，点顶部横条即切回 App 原生全屏。
 Maintainer: Muzi

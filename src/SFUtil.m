@@ -108,6 +108,34 @@ CGRect SFScreenBounds(void) {
     return [UIScreen mainScreen].bounds;
 }
 
+BOOL SFDeviceIsLandscape(void) {
+    UIDeviceOrientation o = [UIDevice currentDevice].orientation;
+    if (o == UIDeviceOrientationLandscapeLeft || o == UIDeviceOrientationLandscapeRight) return YES;
+    if (o == UIDeviceOrientationPortrait || o == UIDeviceOrientationPortraitUpsideDown) return NO;
+
+    // 设备方向未知（刚插上键盘、平放）时退回场景方向
+    if (@available(iOS 13.0, *)) {
+        UIWindowScene *scene = SFActiveWindowScene();
+        if (scene) {
+            UIInterfaceOrientation io = scene.interfaceOrientation;
+            if (io == UIInterfaceOrientationLandscapeLeft || io == UIInterfaceOrientationLandscapeRight) return YES;
+            if (io == UIInterfaceOrientationPortrait || io == UIInterfaceOrientationPortraitUpsideDown) return NO;
+        }
+    }
+    return NO;
+}
+
+CGSize SFVirtualScreenSize(void) {
+    CGSize screen = SFScreenBounds().size;
+    if (screen.width <= 1.0 || screen.height <= 1.0) return screen;
+    // 屏幕坐标空间本身已经是横向（真横屏场景）时不再交换，避免翻两次
+    BOOL boundsLandscape = screen.width > screen.height;
+    if (SFDeviceIsLandscape() && !boundsLandscape) {
+        return CGSizeMake(screen.height, screen.width);
+    }
+    return screen;
+}
+
 CGFloat SFTopInset(void) {
     UIView *reference = SFFixedReferenceView();
     if (reference && reference.safeAreaInsets.top > 0) return reference.safeAreaInsets.top;

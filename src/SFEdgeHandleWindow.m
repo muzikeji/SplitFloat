@@ -44,6 +44,16 @@ static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
                            alpha:1.0];
 }
 
+// 把手窗口自己所在的场景尺寸：把手是竖屏锁定的窗口，用 SFScreenBounds()
+// 在横屏游戏里可能拿到宿主场景的横向尺寸，位置就会算到屏幕外面去。
+static CGSize SFHandleSpaceSize(UIWindow *window) {
+    if (window.windowScene) {
+        CGRect bounds = window.windowScene.coordinateSpace.bounds;
+        if (!CGRectIsEmpty(bounds)) return bounds.size;
+    }
+    return SFScreenBounds().size;
+}
+
 @implementation SFEdgeHandleWindow
 
 + (CGRect)pillScreenFrame {
@@ -191,7 +201,7 @@ static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
     self.hidden = NO;
     self.alpha = enabled ? alpha : 0.22;
 
-    CGSize screen = SFScreenBounds().size;
+    CGSize screen = SFHandleSpaceSize(self);
     CGRect frame = self.frame;
     frame.origin.x = self.onLeft ? 0.0 : (screen.width - frame.size.width);
     frame.origin.y = (screen.height - frame.size.height) / 2.0;
@@ -230,8 +240,8 @@ static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
 }
 
 - (void)handlePan:(UIPanGestureRecognizer *)gesture {
-    UIView *reference = SFFixedReferenceView();
-    CGPoint point = reference ? [gesture locationInView:reference] : [gesture locationInView:nil];
+    // 只认自己窗口的坐标系：横屏游戏里参照窗口可能被旋转过，换算出来的点会完全错位
+    CGPoint point = [gesture locationInView:self];
 
     switch (gesture.state) {
         case UIGestureRecognizerStateBegan:
@@ -256,7 +266,7 @@ static UIColor *SFColorFromHex(NSString *hex, UIColor *fallback) {
             }
             if (self.swipedInward) break;
 
-            CGFloat screenHeight = SFScreenBounds().size.height;
+            CGFloat screenHeight = SFHandleSpaceSize(self).height;
             CGPoint center = self.panStartCenter;
             center.y += point.y - self.panStartPoint.y;
             center.y = MAX(SFEdgeHandleHeight / 2.0 + SFTopInset(),

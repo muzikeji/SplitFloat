@@ -273,6 +273,19 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     [self layoutChrome];
 }
 
+// 屏幕方向变了（进/出横屏游戏）：按新方向重新摆卡片，并让 App 画面按新尺寸重排。
+// 横屏时卡片是横的，纵向游戏也不会再把小窗挤成一条竖条。
+- (void)relayoutForScreenRotation {
+    if (self.hidden || self.minimized) return;
+    [self resetFrame];
+    [self layoutChrome];
+    [self updateContentLayout];
+    SFFileLog(@"%@ 方向变化重排：virtual=%.0fx%.0f frame=%@",
+              self.appInfo.bundleIdentifier,
+              SFScreenBounds().size.width, SFScreenBounds().size.height,
+              NSStringFromCGRect(self.frame));
+}
+
 #pragma mark - 手势
 
 - (void)installGestures {
@@ -309,10 +322,12 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
 
 }
 
+// 手势坐标只认自己窗口的坐标系：
+// 横屏游戏里 SFFixedReferenceView() 可能挑到那个被旋转/缩放过的 App 窗口，
+// 换算出来的点和卡片自己的 frame 不在一个空间里，拖动/缩放就会「没反应」或者乱跳。
 - (CGPoint)locationInReferenceSpace:(UIGestureRecognizer *)gesture {
-    UIView *reference = SFFixedReferenceView();
-    if (reference) return [gesture locationInView:reference];
-    return [gesture locationInView:nil];
+    if (gesture.view.window) return [gesture locationInView:gesture.view.window];
+    return [gesture locationInView:self];
 }
 
 - (void)handleMovePan:(UIPanGestureRecognizer *)gesture {
