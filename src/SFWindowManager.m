@@ -187,6 +187,7 @@ static void SFURLTargetCallback(CFNotificationCenterRef center, void *observer,
 // 手机横过来（横屏游戏）时长边在横向：小窗要跟着变横卡片，里面的 App 画面也要按横向尺寸重排，
 // 否则卡片还是竖条、App 画面按竖屏渲染，手势坐标也被旋转过的窗口带偏。
 - (void)handleDeviceOrientationChange:(NSNotification *)note {
+    SFNoteDeviceOrientation([UIDevice currentDevice].orientation);
     UIDeviceOrientation o = [UIDevice currentDevice].orientation;
     if (o == UIDeviceOrientationUnknown ||
         o == UIDeviceOrientationFaceUp ||
@@ -410,10 +411,13 @@ static void SFURLTargetCallback(CFNotificationCenterRef center, void *observer,
                 self.swipeTarget = nil;
                 if (!window) break;
 
-                CGFloat dy = point.y - self.swipeStartPoint.y;
+                // 和 Moved 一样用卡片自身坐标，别在这里换回屏幕坐标（否则判定和速度会错）
+                CGPoint local = [window logicalPointForScreenPoint:point];
+                CGPoint lastLocal = [window logicalPointForScreenPoint:self.swipeLastPoint];
+                CGFloat dy = local.y - self.swipeStartLocal.y;
                 NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
                 CGFloat dt = MAX(0.008, now - self.swipeLastTime);
-                CGFloat velocity = (point.y - self.swipeLastPoint.y) / dt;
+                CGFloat velocity = (local.y - lastLocal.y) / dt;
                 [window swipeFinishWithOffset:dy velocity:velocity];
                 break;
             }

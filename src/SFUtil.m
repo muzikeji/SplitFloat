@@ -108,64 +108,111 @@ CGRect SFScreenBounds(void) {
     return [UIScreen mainScreen].bounds;
 }
 
-// 前台 App 的界面方向（SpringBoard 私有方法，最权威：横屏游戏跑起来时它一定是横的，
-// 而 SpringBoard 自己的窗口空间往往还锁在竖屏）
-static UIInterfaceOrientation SFFrontmostAppOrientation(void) {
-    UIApplication *application = [UIApplication sharedApplication];
-    SEL selector = NSSelectorFromString(@"_frontMostAppInterfaceOrientation");
-    if ([application respondsToSelector:selector]) {
-        @try {
-            NSInteger value = ((NSInteger (*)(id, SEL))objc_msgSend)((id)application, selector);
-            if (value >= UIInterfaceOrientationPortrait && value <= UIInterfaceOrientationLandscapeLeft) {
-                return (UIInterfaceOrientation)value;
+// 设备方向的「最后已知值」。SpringBoard 的 UI 锁竖屏时 [UIDevice orientation]
+// 有时会短暂返回 Unknown，这时候不能当成竖屏，否则小窗方向会跳来跳去。
+static UIDeviceOrientation gSFLastKnownOrientation = UIDeviceOrientationPortrait;
+
+void SFNoteDeviceOrientation(UIDeviceOrientation orientation) {
+    if (orientation == UIDeviceOrientationLandscapeLeft ||
+        orientation == UIDeviceOrientationLandscapeRight ||
+        orientation == UIDeviceOrientationPortrait ||
+        orientation == UIDeviceOrientationPortraitUpsideDown) {
+        gSFLastKnownOrientation = orientation;
+    }
+}
+
+// 前台 App 场景的界面方向：横屏游戏跑起来时，它的场景设置里一定写着横屏，
+// 而 SpringBoard 自己的窗口空间往往还锁在竖屏（这就是以前判断不出横屏的原因）。
+static NSInteger SFFrontSceneInterfaceOrientation(void) {
+    @try {
+        Class workspaceClass = NSClassFromString(@"SBMainWorkspace");
+        id workspace = nil;
+        SEL sharedSel = NSSelectorFromString(@"sharedInstance");
+        if ([workspaceClass respondsToSelector:sharedSel]) {
+            workspace = ((id (*)(id, SEL))objc_msgSend)((id)workspaceClass, sharedSel);
+        }
+        id manager = nil;
+        SEL managerSel = NSSelectorFromString(@"sceneManager");
+        if ([workspace respondsToSelector:managerSel]) {
+            manager = ((id (*)(id, SEL))objc_msgSend)(workspace, managerSel);
+        }
+        SEL scenesSel = NSSelectorFromString(@"allScenes");
+        if (![manager respondsToSelector:scenesSel]) return UIInterfaceOrientationUnknown;
+        NSSet *scenes = ((id (*)(id, SEL))objc_msgSend)(manager, scenesSel);
+
+        NSInteger fallback = UIInterfaceOrientationUnknown;
+        for (id scene in scenes) {
+            @try {
+                SEL settingsSel = NSSelectorFromString(@"settings");
+                if (![scene respondsToSelector:settingsSel]) continue;
+                id settings = ((id (*)(id, SEL))objc_msgSend)(scene, settingsSel);
+                if (!settings) continue;
+
+                SEL ioSel = NSSelectorFromString(@"interfaceOrientation");
+                if (![settings respondsToSelector:ioSel]) continue;
+                NSInteger io = ((NSInteger (*)(id, SEL))objc_msgSend)(settings, ioSel);
+                if (io != UIInterfaceOrientationLandscapeLeft &&
+                    io != UIInterfaceOrientationLandscapeRight) continue;
+
+                SEL fgSel = NSSelectorFromString(@"isForeground");
+                BOOL foreground = [settings respondsToSelector:fgSel]
+                    ? ((BOOL (*)(id, SEL))objc_msgSend)(settings, fgSel) : NO;
+                if (foreground) return io;
+                if (fallback == UIInterfaceOrientationUnknown) fallback = io;
+            } @catch (NSException *e) {
             }
-        } @catch (NSException *e) {
         }
+        return fallback;
+    } @catch (NSException *e) {
+        return UIInterfaceOrientationUnknown;
     }
-    return UIInterfaceOrientationUnknown;
 }
 
-BOOL SFDeviceIsLandscape(void) {
-    UIInterfaceOrientation front = SFFrontmostAppOrientation();
-    if (front == UIInterfaceOrientationLandscapeLeft || front == UIInterfaceOrientationLandscapeRight) return YES;
-    if (front == UIInterfaceOrientationPortrait || front == UIInterfaceOrientationPortraitUpsideDown) return NO;
-
-    UIDeviceOrientation o = [UIDevice currentDevice].orientation;
-    if (o == UIDeviceOrientationLandscapeLeft || o == UIDeviceOrientationLandscapeRight) return YES;
-    if (o == UIDeviceOrientationPortrait || o == UIDeviceOrientationPortraitUpsideDown) return NO;
-
-    // 设备方向未知（刚插上键盘、平放）时退回场景方向
-    if (@available(iOS 13.0, *)) {
-        UIWindowScene *scene = SFActiveWindowScene();
-        if (scene) {
-            UIInterfaceOrientation io = scene.interfaceOrientation;
-            if (io == UIInterfaceOrientationLandscapeLeft || io == UIInterfaceOrientationLandscapeRight) return YES;
-            if (io == UIInterfaceOrientationPortrait || io == UIInterfaceOrientationPortraitUpsideDown) return NO;
-        }
-    }
-    return NO;
-}
-
+// 横屏时把内容转多少度，才能让 App 的「顶部」朝远离用户的宽边（绝不朝灵动岛）：
+// 竖屏空间里任一 ±90° 都会让顶部指向左右宽边，不会指向灵动岛；具体左右由场景方向决定。
 CGFloat SFContentRotationAngle(void) {
-    UIInterfaceOrientation front = SFFrontmostAppOrientation();
-    if (front == UIInterfaceOrientationLandscapeLeft)  return -M_PI_2;
+    NSInteger front = SFFrontSceneInterfaceOrientation();
+    // UIInterfaceOrientation 与设备方向是反着命名的（界面说是 LandscapeRight，
+    // 设备就是向左转），所以这里两个来源用同一套符号。
     if (front == UIInterfaceOrientationLandscapeRight) return M_PI_2;
+    if (front == UIInterfaceOrientationLandscapeLeft)  return -M_PI_2;
 
     UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
-    // 真机反馈：LandscapeLeft 时给 +90° 是反的，这里取反
-    if (orientation == UIDeviceOrientationLandscapeLeft)  return -M_PI_2;
-    if (orientation == UIDeviceOrientationLandscapeRight) return M_PI_2;
+    if (orientation == UIDeviceOrientationUnknown) orientation = gSFLastKnownOrientation;
+    if (orientation == UIDeviceOrientationLandscapeLeft)  return M_PI_2;
+    if (orientation == UIDeviceOrientationLandscapeRight) return -M_PI_2;
 
-    // 设备方向未知时退回场景方向
+    // 再退一步看 SpringBoard 自己的场景
     if (@available(iOS 13.0, *)) {
         UIWindowScene *scene = SFActiveWindowScene();
         if (scene) {
             UIInterfaceOrientation io = scene.interfaceOrientation;
-            if (io == UIInterfaceOrientationLandscapeLeft)  return -M_PI_2;
             if (io == UIInterfaceOrientationLandscapeRight) return M_PI_2;
+            if (io == UIInterfaceOrientationLandscapeLeft)  return -M_PI_2;
         }
     }
     return 0.0;
+}
+
+NSString *SFWindowOrientationDebugInfo(void) {
+    CGRect space = SFScreenBounds();
+    return [NSString stringWithFormat:@"场景方向=%ld 设备方向=%ld 角度=%.0f 空间=%.0fx%.0f",
+            (long)SFFrontSceneInterfaceOrientation(),
+            (long)([UIDevice currentDevice].orientation),
+            SFContentRotationAngle() * 180.0 / M_PI,
+            space.size.width, space.size.height];
+}
+
+BOOL SFDeviceIsLandscape(void) {
+    if (SFContentRotationAngle() != 0.0) return YES;
+    if (@available(iOS 13.0, *)) {
+        UIWindowScene *scene = SFActiveWindowScene();
+        if (scene) {
+            CGRect bounds = scene.coordinateSpace.bounds;
+            if (bounds.size.width > bounds.size.height) return YES;
+        }
+    }
+    return NO;
 }
 
 CGSize SFVirtualScreenSize(void) {

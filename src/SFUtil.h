@@ -27,6 +27,10 @@ CGRect  SFScreenBounds(void);
 BOOL    SFDeviceIsLandscape(void);
 /// 横屏时把内容转多少度才能让用户「正着看」。0 = 不用转
 CGFloat SFContentRotationAngle(void);
+/// 记录最后一次有效的设备方向（Unknown 时用它兜底）
+void    SFNoteDeviceOrientation(UIDeviceOrientation orientation);
+/// 方向判定现场（写日志用）
+NSString *SFWindowOrientationDebugInfo(void);
 // 逻辑屏幕尺寸：竖屏就是屏幕尺寸，横屏时把宽高换过来。
 // 小窗的卡片比例、内容尺寸都以它为准，横屏时才能得到一块正常的横向卡片。
 CGSize  SFVirtualScreenSize(void);

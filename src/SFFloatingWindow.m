@@ -392,10 +392,10 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     [self resetFrame];
     [self layoutChrome];
     [self updateContentLayout];
-    SFFileLog(@"%@ 方向变化重排：横屏=%@ 旋转=%@ frame=%@",
+    SFFileLog(@"%@ 方向变化重排：%@ 旋转=%@ frame=%@",
               self.appInfo.bundleIdentifier,
-              SFDeviceIsLandscape() ? @"是" : @"否",
-              self.rotatedMode ? [NSString stringWithFormat:@"是(%.0f°)", self.rotationAngle * 180.0 / M_PI] : @"否",
+              SFWindowOrientationDebugInfo(),
+              self.rotatedMode ? @"是" : @"否",
               NSStringFromCGRect(self.frame));
 }
 
