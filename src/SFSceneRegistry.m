@@ -209,6 +209,36 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
 
 #pragma mark - 前台状态
 
++ (void)pinSceneToPortrait:(id)scene {
+    if (!scene) return;
+    @try {
+        if (![scene respondsToSelector:@selector(settings)]) return;
+        id settings = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(settings));
+        if (![settings respondsToSelector:@selector(mutableCopy)]) return;
+        id mutable = ((id (*)(id, SEL))objc_msgSend)(settings, @selector(mutableCopy));
+        if (!mutable) return;
+
+        SEL ioSelector = NSSelectorFromString(@"setInterfaceOrientation:");
+        if (![mutable respondsToSelector:ioSelector]) return;
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(mutable, ioSelector,
+                                                     (NSInteger)UIInterfaceOrientationPortrait);
+        if ([scene respondsToSelector:@selector(updateSettings:withTransitionContext:)]) {
+            ((void (*)(id, SEL, id, id))objc_msgSend)(scene,
+                                                      @selector(updateSettings:withTransitionContext:),
+                                                      mutable, nil);
+        }
+    } @catch (NSException *e) {
+        SFLog(@"钉竖屏失败: %@", e.reason);
+    }
+}
+
++ (void)pinAllHostedScenesToPortrait {
+    for (NSString *bundleIdentifier in [self managedBundleIdentifiers]) {
+        id scene = [self sceneForBundleIdentifier:bundleIdentifier];
+        if (scene) [self pinSceneToPortrait:scene];
+    }
+}
+
 + (void)setScene:(id)scene foreground:(BOOL)foreground {
     if (!scene) return;
 

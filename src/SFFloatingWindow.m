@@ -42,7 +42,9 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
 @property (nonatomic, strong) UIView *rotateHost; // 卡片内容容器：需要时整体转 90°
 @property (nonatomic) BOOL rotatedMode;           // 手机横着、而窗口坐标空间仍是竖的
 @property (nonatomic) CGSize cardLogicalSize;     // 卡片自身（内容）尺寸，未旋转
-@property (nonatomic) CGFloat rotationAngle;      // 内容要转的角度（横屏时 ±90°）
+@property (nonatomic) CGFloat rotationAngle;      // 内容要转的角度（已废弃：始终 0）
+@property (nonatomic) CGSize lastSpaceSize;       // 上次排布时的坐标空间（变了才重排）
+@property (nonatomic) BOOL relayouting;
 
 @end
 
@@ -343,6 +345,26 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     content.bounds = CGRectMake(0, 0, visual.width, visual.height);
     content.center = CGPointMake(box.width / 2.0, box.height / 2.0);
     content.transform = CGAffineTransformMakeScale(scale, scale);
+}
+
+// 坐标空间本身变了（例如 SpringBoard 的窗口空间被系统转了）才重排：
+// 只重新夹一遍位置与尺寸，绝不旋转内容，避免又变成「跟随重力旋转」。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.relayouting) return;
+    CGSize space = [self spaceBounds].size;
+    if (space.width <= 1.0 || space.height <= 1.0) return;
+    if (CGSizeEqualToSize(space, self.lastSpaceSize)) return;
+
+    BOOL first = CGSizeEqualToSize(self.lastSpaceSize, CGSizeZero);
+    self.lastSpaceSize = space;
+    if (first) return;
+
+    self.relayouting = YES;
+    [self resetFrame];
+    self.lastSpaceSize = [self spaceBounds].size;
+    [self updateContentLayout];
+    self.relayouting = NO;
 }
 
 - (void)setFrame:(CGRect)frame {
