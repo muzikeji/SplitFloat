@@ -188,26 +188,11 @@ static void SFURLTargetCallback(CFNotificationCenterRef center, void *observer,
 // 否则卡片还是竖条、App 画面按竖屏渲染，手势坐标也被旋转过的窗口带偏。
 - (void)handleDeviceOrientationChange:(NSNotification *)note {
     SFNoteDeviceOrientation([UIDevice currentDevice].orientation);
-    UIDeviceOrientation o = [UIDevice currentDevice].orientation;
-    if (o == UIDeviceOrientationUnknown ||
-        o == UIDeviceOrientationFaceUp ||
-        o == UIDeviceOrientationFaceDown) return;
 
-    // 只有「竖屏 ↔ 横屏」真的翻转时才重排，避免拿在手里轻微晃动就把卡片弹回默认位置
-    BOOL landscape = SFDeviceIsLandscape();
-    if (landscape == self.lastLandscape) return;
-    self.lastLandscape = landscape;
-
-    SFFileLog(@"设备方向变化：%ld 横屏=%@ virtual=%.0fx%.0f",
-              (long)o, SFDeviceIsLandscape() ? @"是" : @"否",
-              SFVirtualScreenSize().width, SFVirtualScreenSize().height);
-
-    for (NSString *bundleIdentifier in [self.openOrder copy]) {
-        SFFloatingWindow *window = self.windows[bundleIdentifier];
-        if (!window) continue;
-        [window relayoutForScreenRotation];
-    }
-    [[SFEdgeHandleWindow sharedHandle] applyPreferences];
+    // 不跟随重力旋转：卡片永远留在原处，转手机也不动它。
+    // （以前这里会 relayoutForScreenRotation，用户反馈横屏直接变黑卡，故去掉。）
+    SFFileLog(@"设备方向变化：%ld（小窗不跟随旋转，保持原位）",
+              (long)[UIDevice currentDevice].orientation);
 }
 
 // 加载成功横幅：只要 dylib 被 SpringBoard 加载，就会在桌面顶部闪一下。

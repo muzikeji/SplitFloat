@@ -247,11 +247,10 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     return SFScreenBounds();
 }
 
-// 物理方向是横的、而坐标空间是竖的 → 卡片要把内容整体转 90°，看起来才是横的
+// 不跟随重力旋转：卡片永远是竖屏空间的正常形状，怎么拿手机都不转、
+// App 顶部永远朝灵动岛。旋转方案在真机上表现是「卡片一片黑 + 内容缩在中间」，已废弃。
 - (BOOL)needsRotation {
-    CGRect space = [self spaceBounds];
-    if (space.size.width > space.size.height) return NO;   // 空间本身就是横的，不用转
-    return (SFContentRotationAngle() != 0.0);
+    return NO;
 }
 
 // App 实际渲染尺寸（内容视口）：转过 90° 时宽高互换
@@ -266,20 +265,6 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     CGSize visual = [self visualSize];
     if (visual.width <= 1.0 || visual.height <= 1.0) return 2.164;
     return visual.height / visual.width;
-}
-
-- (void)handleLandscapeFlipTap:(UITapGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateEnded) return;
-    BOOL flip = [SFPreferences boolForKey:@"SFWindowLandscapeFlip" fallback:NO];
-    [SFPreferences setBool:!flip forKey:@"SFWindowLandscapeFlip"];
-    SFFileLog(@"双击把手：横屏方向翻转 → %@", !flip ? @"开" : @"关");
-    [self relayoutForScreenRotation];
-
-    // 给个即时反馈：把手闪一下
-    _topStrip.alpha = 0.35;
-    [UIView animateWithDuration:0.25 animations:^{
-        self->_topStrip.alpha = 1.0;
-    }];
 }
 
 - (void)resetFrame {
@@ -312,11 +297,6 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
         width = MAX(SFWindowMinWidth, width);
         foot = CGSizeMake(width, height);
     }
-    // 用户可以在卡片上双击顶部把手把方向翻过来（存进偏好，长期生效）
-    if (self.rotatedMode && [SFPreferences boolForKey:@"SFWindowLandscapeFlip" fallback:NO]) {
-        self.rotationAngle = -self.rotationAngle;
-    }
-
     // 横屏时视觉高度上限 = 手机短边（也就是竖屏空间里的宽度）
     if (self.rotatedMode && foot.width > space.size.width - 16.0) {
         CGFloat k = (space.size.width - 16.0) / MAX(foot.width, 1.0);
@@ -410,12 +390,6 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
                                                                               action:@selector(handleExpandTap:)];
     [_topStrip addGestureRecognizer:stripTap];
 
-    // 双击顶部把手：横屏方向翻转 180°（万一方向反了，用户自己就能掰回来）
-    UITapGestureRecognizer *flipTap = [[UITapGestureRecognizer alloc] initWithTarget:self
-                                                                            action:@selector(handleLandscapeFlipTap:)];
-    flipTap.numberOfTapsRequired = 2;
-    [_topStrip addGestureRecognizer:flipTap];
-    [stripTap requireGestureRecognizerToFail:flipTap];
 
     UITapGestureRecognizer *minimizeTap = [[UITapGestureRecognizer alloc] initWithTarget:self
                                                                                  action:@selector(handleMinimizeTap:)];
