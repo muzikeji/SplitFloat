@@ -31,9 +31,11 @@ jobs:
         run: |
           set -e
           export THEOS=${{ github.workspace }}/theos
-          if [ ! -d "$THEOS/makefiles" ]; then
-            git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
+          if [ ! -d "$THEOS/vendor/mod/roothide" ]; then
+            rm -rf "$THEOS"
+            git clone --recursive --depth 1 https://github.com/roothide/theos.git "$THEOS"
           fi
+          ls "$THEOS/vendor/mod/roothide/package.mk"
           mkdir -p "$THEOS/sdks"
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           VER=$(xcrun --sdk iphoneos --show-sdk-version)
