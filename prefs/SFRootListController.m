@@ -18,7 +18,7 @@
 #define SFAccent      [UIColor colorWithRed:1.00 green:0.36 blue:0.55 alpha:1.0]
 #define SFAccent2     [UIColor colorWithRed:0.63 green:0.36 blue:0.90 alpha:1.0]
 
-static NSString *const kSFVersion = @"5.0.0";
+static NSString *const kSFVersion = @"5.1.1";
 
 @interface PSSpecifier (SFSegment)
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
@@ -221,7 +221,11 @@ static NSArray *SFGroupMeta(void) {
 
         [specs addObject:[self group:@"唤出方式"
                               footer:@"把手和手势至少留一个：把手全关时会退成几乎看不见的小点，仍可点开。改动即时生效。"]];
-        [specs addObject:[self sw:@"右缘把手" key:@"SFEnableEdgeHandle" def:YES icon:@"sf_handle.png"]];
+        [specs addObject:[self sw:@"边缘把手" key:@"SFEnableEdgeHandle" def:YES icon:@"sf_handle.png"]];
+        [specs addObject:[self seg:@"把手贴哪一边" key:@"SFEdgeHandleSide"
+                           values:[NSArray arrayWithObjects:@"right", @"left", nil]
+                           titles:[NSArray arrayWithObjects:@"贴右缘", @"贴左缘", nil]
+                              def:@"right" icon:@"sf_handle.png"]];
         [specs addObject:[self sl:@"把手透明度" key:@"SFEdgeHandleAlpha" def:0.35 lo:0.05 hi:1.0 icon:@"sf_handle.png"]];
         [specs addObject:[self seg:@"把手颜色" key:@"SFEdgeHandleColor"
                            values:[NSArray arrayWithObjects:@"#FFFFFF", @"#C8C8C8", @"#3C9DFF", @"#38D39F", @"#FFCC33", nil]
@@ -235,7 +239,8 @@ static NSArray *SFGroupMeta(void) {
         [specs addObject:[self sw:@"图标长按「悬浮启动」" key:@"SFEnableIconMenu" def:YES icon:@"sf_hand.png"]];
         [specs addObject:[self sw:@"URL Schemes 唤起也走浮窗" key:@"SFURLSchemeFloating" def:YES icon:@"sf_link.png"]];
         [specs addObject:[self sw:@"搜索框点不动时自动回桌面调键盘" key:@"SFPickerAutoHomeForKeyboard" def:YES icon:@"sf_link.png"]];
-        [specs addObject:[self info:@"关于唤出" text:@"「URL Schemes 唤起也走浮窗」：别的 App 里点链接跳到微信 / 淘宝这类，不再全屏打开，而是直接开成小窗。\n\n「搜索框点不动时自动回桌面调键盘」：面板里点搜索框如果等不到系统键盘（前台 App 占着键盘），会把那个 App 挂起一下、把键盘让出来。\n\n把手可以上下拖动换位置；往屏幕里面一划直接打开 App 面板。"]];
+        [specs addObject:[self sw:@"注销后显示「已加载」横幅" key:@"SFShowLoadBanner" def:NO icon:@"sf_link.png"]];
+        [specs addObject:[self info:@"关于唤出" text:@"「URL Schemes 唤起也走浮窗」：别的 App 里点链接跳到微信 / 淘宝这类，不再全屏打开，而是直接开成小窗。\n\n「搜索框点不动时自动回桌面调键盘」：面板里点搜索框如果等不到系统键盘（前台 App 占着键盘），会把那个 App 挂起一下、把键盘让出来。\n\n把手可以上下拖动换位置；贴左边还是贴右边由上面「把手贴哪一边」决定，横屏翻过来也始终贴边，不会跟着重力转到屏幕中间；往屏幕里面一划直接打开 App 面板。"]];
 
         [specs addObject:[self group:@"小窗"
                               footer:@"只影响之后新开的小窗；已有小窗拖右下角即可等比例缩放。"]];
