@@ -317,9 +317,16 @@ static NSString *SFBundleIdentifierForURLString(NSString *string) {
 }
 
 static BOOL SFFloatForURLString(NSString *string, NSString *bundleIdentifier) {
-    if (string.length == 0 || bundleIdentifier.length == 0) return NO;
+    if (string.length == 0) return NO;
+    if (bundleIdentifier.length == 0) {
+        SFFileLog(@"URL 唤起 %@：没解析出 App，交给系统", string);
+        return NO;
+    }
     if ([bundleIdentifier isEqualToString:@"com.apple.springboard"]) return NO;
-    if (![SFPreferences boolForKey:@"SFURLSchemeFloating" fallback:YES]) return NO;
+    if (![SFPreferences boolForKey:@"SFURLSchemeFloating" fallback:YES]) {
+        SFFileLog(@"URL 唤起 %@：开关是关的，走系统", string);
+        return NO;
+    }
 
     SFFileLog(@"URL 唤起 %@（%@），改为浮窗启动", bundleIdentifier, string);
     __block NSString *target = bundleIdentifier;
@@ -373,6 +380,12 @@ static BOOL SFFloatForURLString(NSString *string, NSString *bundleIdentifier) {
 }
 
 - (BOOL)openSensitiveURL:(id)url withOptions:(id)options {
+    NSString *string = SFFindURLInObject(url, 0);
+    if (SFFloatForURLString(string, SFBundleIdentifierForURLString(string))) return YES;
+    return %orig;
+}
+
+- (BOOL)openURL:(id)url {
     NSString *string = SFFindURLInObject(url, 0);
     if (SFFloatForURLString(string, SFBundleIdentifierForURLString(string))) return YES;
     return %orig;

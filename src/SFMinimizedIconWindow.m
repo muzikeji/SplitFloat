@@ -80,17 +80,26 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
     return MAX(SFMinimizedIconSizeMin, MIN(size, SFMinimizedIconSizeMax));
 }
 
-- (CGFloat)savedY {
+// 记「左上角坐标」，用户拖到哪儿就停在哪儿（同一个 App 下次缩小还在原位）
+- (CGPoint)savedOrigin {
     NSDictionary *map = [SFPreferences dictionaryForKey:SFIconPositionsKey];
     id value = map[self.appInfo.bundleIdentifier];
-    if (![value isKindOfClass:[NSNumber class]]) return NAN;
-    return [value doubleValue];
+    if ([value isKindOfClass:[NSDictionary class]]) {
+        id x = [(NSDictionary *)value objectForKey:@"x"];
+        id y = [(NSDictionary *)value objectForKey:@"y"];
+        if ([x isKindOfClass:[NSNumber class]] && [y isKindOfClass:[NSNumber class]]) {
+            return CGPointMake([x doubleValue], [y doubleValue]);
+        }
+    }
+    // 兼容旧版本只存了 y
+    if ([value isKindOfClass:[NSNumber class]]) return CGPointMake(NAN, [value doubleValue]);
+    return CGPointMake(NAN, NAN);
 }
 
-- (void)saveY:(CGFloat)y {
+- (void)saveOrigin:(CGPoint)origin {
     NSDictionary *map = [SFPreferences dictionaryForKey:SFIconPositionsKey];
     NSMutableDictionary *updated = map ? [map mutableCopy] : [NSMutableDictionary dictionary];
-    updated[self.appInfo.bundleIdentifier] = @(y);
+    updated[self.appInfo.bundleIdentifier] = @{@"x": @(origin.x), @"y": @(origin.y)};
     [SFPreferences setDictionary:updated forKey:SFIconPositionsKey];
 }
 
@@ -190,10 +199,12 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
     self.currentSize = size;
 
     CGSize screen = [self spaceBounds].size;
-    CGFloat x = self.alignRight ? screen.width - size - SFIconMargin : SFIconMargin;
-    CGFloat y = [self savedY];
-    if (isnan(y)) y = [self defaultYForSize:size];
-    y = MAX(SFTopInset() + 4.0, MIN(y, screen.height - size - 60.0));
+    // 默认贴边（左/右按偏好），用户拖过就记住那个位置
+    CGPoint saved = [self savedOrigin];
+    CGFloat x = isnan(saved.x) ? (self.alignRight ? screen.width - size - SFIconMargin : SFIconMargin) : saved.x;
+    CGFloat y = isnan(saved.y) ? [self defaultYForSize:size] : saved.y;
+    x = MAX(SFIconMargin * 0.5, MIN(x, screen.width - size - SFIconMargin * 0.5));
+    y = MAX(SFTopInset() + 4.0, MIN(y, screen.height - size - 40.0));
 
     self.frame = CGRectMake(x, y, size, size);
     [self applyFrames];
@@ -360,8 +371,10 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
             CGFloat size = self.frame.size.width;
             CGSize screen = [self spaceBounds].size;
             CGPoint center = self.dragStartCenter;
-            // 只在垂直方向动：贴边图标横向乱跑很容易变成误触
+            // 自由拖动：横竖都能去，只夹在屏内
+            center.x += point.x - self.dragStartPoint.x;
             center.y += point.y - self.dragStartPoint.y;
+            center.x = MAX(size / 2.0 + 4.0, MIN(center.x, screen.width - size / 2.0 - 4.0));
             center.y = MAX(SFTopInset() + size / 2.0 + 4.0,
                            MIN(center.y, screen.height - size / 2.0 - 40.0));
             self.center = center;
@@ -377,7 +390,9 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
                 self.transform = CGAffineTransformIdentity;
                 self.mirrorWindow.transform = CGAffineTransformIdentity;
             }];
-            [self saveY:self.frame.origin.y];
+            [self saveOrigin:self.frame.origin];
+            // 拖完按所在半边决定默认贴哪边，下次新图标沿用
+            self.alignRight = (self.frame.origin.x + self.frame.size.width / 2.0) > [self spaceBounds].size.width / 2.0;
             [self scheduleAutoHide];
             break;
         }

@@ -49,6 +49,10 @@ static BOOL SFIntercept(id workspace, id url) {
     if (bundle.length == 0) return NO;
     if ([bundle isEqualToString:@"com.apple.springboard"]) return NO;
 
+    // 落盘 + 固定通知名：SpringBoard 只认这一条，不需要预先注册过这个 App
+    [bundle writeToFile:kCamdURLTargetFile atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    SFCamdPost(kCamdURLTargetNotify);
+    // 兼容旧版 SpringBoard：per-bundle 事件照发不误
     SFCamdPost([NSString stringWithFormat:@"com.muzikeji.splitfloat.cam.uf.%@", bundle]);
     SFCamdDebug(@"uf");
     return YES;

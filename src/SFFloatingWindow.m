@@ -196,6 +196,8 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     _cornerGlyph.alpha = 0.28;   // 常显：不然用户根本找不到缩放的位置
     [_cornerHandle addSubview:_cornerGlyph];
 
+
+
     // 建完层级后立刻把朝向套上（resetFrame 可能早于 buildChrome）
     [self applyHostGeometry];
 }
@@ -266,27 +268,64 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     return visual.height / visual.width;
 }
 
+- (void)handleLandscapeFlipTap:(UITapGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateEnded) return;
+    BOOL flip = [SFPreferences boolForKey:@"SFWindowLandscapeFlip" fallback:NO];
+    [SFPreferences setBool:!flip forKey:@"SFWindowLandscapeFlip"];
+    SFFileLog(@"双击把手：横屏方向翻转 → %@", !flip ? @"开" : @"关");
+    [self relayoutForScreenRotation];
+
+    // 给个即时反馈：把手闪一下
+    _topStrip.alpha = 0.35;
+    [UIView animateWithDuration:0.25 animations:^{
+        self->_topStrip.alpha = 1.0;
+    }];
+}
+
 - (void)resetFrame {
     CGRect space = [self spaceBounds];
     if (space.size.width <= 1.0 || space.size.height <= 1.0) return;
 
-    CGSize visual = [self visualSize];
     CGFloat widthRatio = [SFPreferences floatForKey:@"SFWindowWidthRatio" fallback:SFWindowWidthRatio];
-    CGFloat width  = floor(visual.width * widthRatio);
-    CGFloat height = floor(width * (visual.height / MAX(visual.width, 1.0)));
-
-    CGFloat maxHeight = visual.height - SFTopInset() - 40.0;
-    if (height > maxHeight && maxHeight > SFWindowMinHeight) {
-        height = maxHeight;
-        width = floor(height * visual.width / MAX(visual.height, 1.0));
-    }
-    width = MAX(SFWindowMinWidth, width);
-
     self.rotatedMode = [self needsRotation];
     self.rotationAngle = self.rotatedMode ? SFContentRotationAngle() : 0.0;
 
-    // 占地尺寸：内容转过 90° 时，窗口的宽高正好互换
-    CGSize foot = self.rotatedMode ? CGSizeMake(height, width) : CGSizeMake(width, height);
+    CGSize foot = CGSizeZero;
+    if (self.rotatedMode) {
+        // 横屏：用户看到的那一维才是「宽度」。可见高度锁成手机宽度（短边），宽度按比例。
+        CGFloat visibleHeight = space.size.width - 20.0;
+        CGFloat visibleWidth  = visibleHeight * (space.size.height / MAX(space.size.width, 1.0)) * widthRatio;
+        visibleWidth = MAX(visibleHeight * 1.1,
+                           MIN(visibleWidth, space.size.height - 20.0));
+        // 空间里是转过的：宽高互换
+        foot = CGSizeMake(floor(visibleHeight), floor(visibleWidth));
+    } else {
+        CGSize visual = [self visualSize];
+        CGFloat width  = floor(visual.width * widthRatio);
+        CGFloat height = floor(width * (visual.height / MAX(visual.width, 1.0)));
+
+        CGFloat maxHeight = visual.height - SFTopInset() - 40.0;
+        if (height > maxHeight && maxHeight > SFWindowMinHeight) {
+            height = maxHeight;
+            width = floor(height * visual.width / MAX(visual.height, 1.0));
+        }
+        width = MAX(SFWindowMinWidth, width);
+        foot = CGSizeMake(width, height);
+    }
+    // 用户可以在卡片上双击顶部把手把方向翻过来（存进偏好，长期生效）
+    if (self.rotatedMode && [SFPreferences boolForKey:@"SFWindowLandscapeFlip" fallback:NO]) {
+        self.rotationAngle = -self.rotationAngle;
+    }
+
+    // 横屏时视觉高度上限 = 手机短边（也就是竖屏空间里的宽度）
+    if (self.rotatedMode && foot.width > space.size.width - 16.0) {
+        CGFloat k = (space.size.width - 16.0) / MAX(foot.width, 1.0);
+        foot = CGSizeMake(floor(foot.width * k), floor(foot.height * k));
+    }
+    if (foot.height > space.size.height - 16.0) {
+        CGFloat k = (space.size.height - 16.0) / MAX(foot.height, 1.0);
+        foot = CGSizeMake(floor(foot.width * k), floor(foot.height * k));
+    }
 
     CGFloat originX = space.size.width - foot.width - 12.0;
     CGFloat originY = SFTopInset() + 14.0 + self.levelOffset * SFCascadeOffset;
@@ -305,9 +344,19 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     UIView *content = self.sceneHost.contentView;
     if (!content) return;
 
-    CGSize visual = [self visualSize];
     CGSize box = _sceneContainer.bounds.size;
-    if (visual.width <= 1 || visual.height <= 1 || box.width <= 1 || box.height <= 1) return;
+    if (box.width <= 1 || box.height <= 1) return;
+
+    if (self.rotatedMode) {
+        // 横屏：让 App 直接按卡片尺寸排版，卡片再整体转 90°，用户看到的就是正着的横屏小窗
+        content.transform = CGAffineTransformIdentity;
+        content.bounds = CGRectMake(0, 0, box.width, box.height);
+        content.center = CGPointMake(box.width / 2.0, box.height / 2.0);
+        return;
+    }
+
+    CGSize visual = [self visualSize];
+    if (visual.width <= 1 || visual.height <= 1) return;
 
     CGFloat scale = MIN(box.width / visual.width, box.height / visual.height);
     content.transform = CGAffineTransformIdentity;
@@ -360,6 +409,13 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     UITapGestureRecognizer *stripTap = [[UITapGestureRecognizer alloc] initWithTarget:self
                                                                               action:@selector(handleExpandTap:)];
     [_topStrip addGestureRecognizer:stripTap];
+
+    // 双击顶部把手：横屏方向翻转 180°（万一方向反了，用户自己就能掰回来）
+    UITapGestureRecognizer *flipTap = [[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                            action:@selector(handleLandscapeFlipTap:)];
+    flipTap.numberOfTapsRequired = 2;
+    [_topStrip addGestureRecognizer:flipTap];
+    [stripTap requireGestureRecognizerToFail:flipTap];
 
     UITapGestureRecognizer *minimizeTap = [[UITapGestureRecognizer alloc] initWithTarget:self
                                                                                  action:@selector(handleMinimizeTap:)];

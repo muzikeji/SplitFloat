@@ -77,6 +77,40 @@
 
 #pragma mark - 启动
 
+// lsd 拦到 URL 唤起后：写文件 + 发固定通知名，这里接住并开成小窗。
+// 不依赖「这个 App 之前被注册过」，所以第一次唤起的 App 也能浮窗。
+static void SFURLTargetCallback(CFNotificationCenterRef center, void *observer,
+                                CFNotificationName name, const void *object,
+                                CFDictionaryRef userInfo) {
+    NSString *path = @"/var/mobile/Library/Caches/MuziSplit-url-target.txt";
+    NSString *bundleIdentifier = [NSString stringWithContentsOfFile:path
+                                                          encoding:NSUTF8StringEncoding
+                                                             error:NULL];
+    bundleIdentifier = [bundleIdentifier stringByTrimmingCharactersInSet:
+                        [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (bundleIdentifier.length == 0) return;
+    if (![SFPreferences boolForKey:@"SFURLSchemeFloating" fallback:YES]) {
+        SFFileLog(@"URL 唤起（lsd）%@：开关关着，走系统", bundleIdentifier);
+        return;
+    }
+    if ([bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
+    SFFileLog(@"URL 唤起（lsd）%@ → 小窗", bundleIdentifier);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[SFWindowManager sharedInstance] openFloatingForBundleIdentifier:bundleIdentifier];
+    });
+}
+
+- (void)installURLTargetObserver {
+    static BOOL installed = NO;
+    if (installed) return;
+    installed = YES;
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
+                                    SFURLTargetCallback,
+                                    CFSTR("com.muzikeji.splitfloat.urltarget"), NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+    SFFileLog(@"URL 唤起监听已装（lsd 通道）");
+}
+
 - (void)start {
     NSString *selfBundle = [NSBundle mainBundle].bundleIdentifier;
     if ([selfBundle isEqualToString:@"com.apple.Preferences"]) {
@@ -92,6 +126,7 @@
                                              selector:@selector(handleDeviceOrientationChange:)
                                                  name:UIDeviceOrientationDidChangeNotification
                                                object:nil];
+    [self installURLTargetObserver];
     [SFSceneRegistry installCameraHelperHeartbeat];
     [SFSceneRegistry broadcastURLInterceptState];
     // 插件重启时先把牌子清掉，避免上一次的授权残留
