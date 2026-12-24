@@ -19,7 +19,43 @@
 #define SFAccent      [UIColor colorWithRed:1.00 green:0.36 blue:0.55 alpha:1.0]
 #define SFAccent2     [UIColor colorWithRed:0.63 green:0.36 blue:0.90 alpha:1.0]
 
-static NSString *const kSFVersion = @"5.1.2";
+static NSString *const kSFVersion = @"5.1.3";
+
+#pragma mark - 现场日志
+
+// 面板自己的追踪日志：设置进程一旦崩/卡死，崩溃报告可能压根不落盘，
+// 所以这里把每一步立刻写进 /var/mobile/Library/Caches/MuziSplit-prefs.log，
+// 事后看最后一行就知道停在哪一步。
+static NSString *SFBreadcrumbPath(void) {
+    static NSString *path = nil;
+    if (path) return path;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *dirs = [NSArray arrayWithObjects:@"/var/mobile/Library/Caches", NSTemporaryDirectory(), nil];
+    for (NSString *dir in dirs) {
+        if (![dir isKindOfClass:[NSString class]] || dir.length == 0) continue;
+        if ([fm isWritableFileAtPath:dir]) {
+            path = [dir stringByAppendingPathComponent:@"MuziSplit-prefs.log"];
+            return path;
+        }
+    }
+    return nil;
+}
+
+static void SFBreadcrumb(NSString *fmt, ...) {
+    static int budget = 240;
+    if (budget <= 0) return;
+    budget--;
+    va_list ap;
+    va_start(ap, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    NSString *path = SFBreadcrumbPath();
+    if (!path) return;
+    NSString *old = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    if (!old) old = @"";
+    NSString *line = [NSString stringWithFormat:@"%.3f %@\n", [[NSDate date] timeIntervalSince1970], msg];
+    [[old stringByAppendingString:line] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+}
 
 #pragma mark - 颜色工具
 
@@ -124,6 +160,9 @@ static NSArray *SFGroupMeta(void) {
 
 #pragma mark - 图标磁贴
 
+static int gSFLayoutLogs = 60;
+static int gSFHeightLogs = 20;
+
 static const CGFloat kSFTileSize = 29.0;
 static const CGFloat kSFRowInset = 16.0;
 static const CGFloat kSFGap = 12.0;
@@ -174,7 +213,9 @@ static const CGFloat kSFGap = 12.0;
 - (instancetype)initWithStyle:(UITableViewCellStyle)style
               reuseIdentifier:(NSString *)reuseIdentifier
                     specifier:(PSSpecifier *)specifier {
+    SFBreadcrumb(@"cell:init %@ spec=%@", NSStringFromClass([self class]), [specifier name]);
     self = [super initWithStyle:style reuseIdentifier:reuseIdentifier specifier:specifier];
+    SFBreadcrumb(@"cell:init-super-done %@ self=%@", NSStringFromClass([self class]), self ? @"ok" : @"nil");
     if (self) {
         self.selectionStyle = UITableViewCellSelectionStyleNone;
         self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
@@ -206,6 +247,7 @@ static const CGFloat kSFGap = 12.0;
 }
 
 - (void)refreshCellContentsWithSpecifier:(PSSpecifier *)specifier {
+    SFBreadcrumb(@"cell:refresh %@", NSStringFromClass([self class]));
     [super refreshCellContentsWithSpecifier:specifier];
     self.sfTitle.text = [specifier name];
     NSString *hex = [specifier propertyForKey:@"sfColor"];
@@ -215,6 +257,7 @@ static const CGFloat kSFGap = 12.0;
 }
 
 - (void)layoutSubviews {
+    if (gSFLayoutLogs > 0) { gSFLayoutLogs--; SFBreadcrumb(@"cell:layout %@", NSStringFromClass([self class])); }
     [super layoutSubviews];
     CGFloat w = self.contentView.bounds.size.width;
     CGFloat h = self.contentView.bounds.size.height;
@@ -559,12 +602,15 @@ static const CGFloat kSFGap = 12.0;
 
 - (NSArray *)specifiers {
     if (!_specifiers) {
+        SFBreadcrumb(@"spec:build-start");
+        @try {
         NSMutableArray *specs = [NSMutableArray array];
         NSString *pink   = @"#FF5C8C";
         NSString *blue   = @"#4C86FF";
         NSString *orange = @"#FF9A1F";
         NSString *green  = @"#2FC08F";
 
+        SFBreadcrumb(@"spec:group 唤出方式");
         [specs addObject:[self group:@"唤出方式"
                               footer:@"把手和手势至少留一个。改动即时生效，不用注销。"]];
         [specs addObject:[self sw:@"边缘把手" key:@"SFEnableEdgeHandle" def:YES color:pink]];
@@ -589,6 +635,7 @@ static const CGFloat kSFGap = 12.0;
         [specs addObject:[self sw:@"注销后显示「已加载」横幅" key:@"SFShowLoadBanner" def:NO color:pink]];
         [specs addObject:[self info:@"关于唤出" text:@"「URL Schemes 唤起也走浮窗」：别的 App 里点链接跳到微信 / 淘宝这类，不再全屏打开，而是直接开成小窗。\n\n「搜索框点不动时自动回桌面调键盘」：面板里点搜索框如果等不到系统键盘（前台 App 占着键盘），会把那个 App 挂起一下、把键盘让出来。\n\n把手可以上下拖动换位置；贴左还是贴右由「把手贴哪一边」决定，横屏翻过来也始终贴边。" color:pink]];
 
+        SFBreadcrumb(@"spec:group 小窗");
         [specs addObject:[self group:@"小窗"
                               footer:@"只影响之后新开的小窗；已有小窗拖右下角即可等比例缩放。"]];
         [specs addObject:[self sl:@"宽度占屏比" key:@"SFWindowWidthRatio" def:0.62 lo:0.3 hi:0.95
@@ -606,6 +653,7 @@ static const CGFloat kSFGap = 12.0;
                               def:[NSNumber numberWithInt:1] symbol:@"rectangle.inset.filled" color:blue]];
         [specs addObject:[self info:@"关于小窗" text:@"小窗比例和屏幕完全一致，App 画面铺满、没有黑边，所以只调宽度。\n\n键盘必须放到独立窗口才不会在卡片里被裁掉，默认开。\n\n「小窗压过一切」默认关。关着的时候，相机 / 麦克风 / 相册授权弹窗才能压在小窗上面被点掉。\n\n超过数量上限时自动收起最早打开的那个。" color:blue]];
 
+        SFBreadcrumb(@"spec:group 缩小图标");
         [specs addObject:[self group:@"缩小图标"
                               footer:@"收纳后图标从屏幕上消失，不再挡着别的 App；点边缘把手打开面板，被收起的 App 排在最上面一条。"]];
         [specs addObject:[self sl:@"图标大小" key:@"SFMinimizedIconSize" def:52 lo:36 hi:84
@@ -618,9 +666,11 @@ static const CGFloat kSFGap = 12.0;
                           symbol:@"clock" color:orange format:@"sec"]];
         [specs addObject:[self info:@"关于缩小图标" text:@"图标大小改完立即生效，已经缩小的图标也会跟着变。\n\n「自定义」：先把上面拨到「自定义」，再用下面那行调秒数（1–300）。\n\n图标可以上下拖动，位置会被记住。" color:orange]];
 
+        SFBreadcrumb(@"spec:group 玩法与手势");
         [specs addObject:[self group:@"玩法与手势"
                               footer:@"唤出\n· 点屏幕边缘把手 → App 面板（长按把手直达设置）\n· 桌面多指双击 → App 面板\n· 桌面长按任意 App 图标 → 「悬浮启动」\n\n小窗上\n· 顶部细条轻点 → 切回原生全屏；拖动 → 移动\n· 右上角 × → 缩成图标\n· 卡片任意位置按下 → 立刻置顶\n· 底部上划超过一半 → 关闭（跟手，不用松手）\n· 右下角斜箭头拖动 → 等比例缩放\n· 双指长按 → 直接关闭\n\n缩小后的图标\n· 上下拖动 → 挪位置；轻点 → 还原；长按 → 关闭"]];
 
+        SFBreadcrumb(@"spec:group 关于 MuziSplit");
         [specs addObject:[self group:@"关于 MuziSplit"
                               footer:[NSString stringWithFormat:@"版本 %@\n设置文件：%@\n日志：/var/mobile/Library/Caches/SplitFloat.log",
                                       kSFVersion, SFPrimaryPath()]]];
@@ -630,6 +680,11 @@ static const CGFloat kSFGap = 12.0;
                                symbol:@"arrow.clockwise" color:@"#FF453A" textColor:@"#FF453A"]];
 
         _specifiers = specs;
+        } @catch (NSException *e) {
+            SFBreadcrumb(@"spec:EXCEPTION %@: %@", e.name, e.reason);
+            if (!_specifiers) _specifiers = [NSArray array];
+        }
+        SFBreadcrumb(@"spec:build-end count=%lu", (unsigned long)[_specifiers count]);
     }
     return _specifiers;
 }
@@ -637,6 +692,7 @@ static const CGFloat kSFGap = 12.0;
 #pragma mark - 行高 / 分组标题
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (gSFHeightLogs > 0) { gSFHeightLogs--; SFBreadcrumb(@"height:%ld-%ld", (long)indexPath.section, (long)indexPath.row); }
     if ([self respondsToSelector:@selector(specifierAtIndexPath:)]) {
         PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
         NSNumber *h = [spec propertyForKey:@"height"];
@@ -763,7 +819,9 @@ static const CGFloat kSFGap = 12.0;
 }
 
 - (void)viewDidLoad {
+    SFBreadcrumb(@"vdl:enter %@", NSStringFromClass([self class]));
     [super viewDidLoad];
+    SFBreadcrumb(@"vdl:super-done");
     if ([self respondsToSelector:@selector(setTitle:)]) self.title = @"MuziSplit";
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
 
@@ -774,11 +832,21 @@ static const CGFloat kSFGap = 12.0;
             if ([v isKindOfClass:[UITableView class]]) { tv = (UITableView *)v; break; }
         }
     }
+    SFBreadcrumb(@"vdl:table=%@", tv ? @"ok" : @"nil");
     if (tv) {
-        tv.tableHeaderView = [self heroView];
+        SFBreadcrumb(@"vdl:hero-start");
+        UIView *hero = nil;
+        @try {
+            hero = [self heroView];
+        } @catch (NSException *e) {
+            SFBreadcrumb(@"vdl:hero-EXCEPTION %@: %@", e.name, e.reason);
+        }
+        SFBreadcrumb(@"vdl:hero-done");
+        if (hero) tv.tableHeaderView = hero;
         tv.backgroundColor = [UIColor colorWithRed:0.95 green:0.95 blue:0.97 alpha:1.0];
         tv.separatorInset = UIEdgeInsetsMake(0, kSFRowInset + kSFTileSize + kSFGap, 0, 0);
     }
+    SFBreadcrumb(@"vdl:done rows=%ld", (long)[tv numberOfRowsInSection:0]);
 }
 
 #pragma mark - 动作
