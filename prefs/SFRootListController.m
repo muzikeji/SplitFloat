@@ -765,7 +765,7 @@ static const CGFloat kSFGap = 12.0;
 - (void)viewDidLoad {
     [super viewDidLoad];
     if ([self respondsToSelector:@selector(setTitle:)]) self.title = @"MuziSplit";
-    self.navigationItem.largeTitleDisplayMode = UILargeTitleDisplayModeNever;
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
 
     UITableView *tv = nil;
     if ([self respondsToSelector:@selector(table)]) tv = [self table];
