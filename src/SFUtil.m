@@ -125,6 +125,23 @@ BOOL SFDeviceIsLandscape(void) {
     return NO;
 }
 
+CGFloat SFContentRotationAngle(void) {
+    UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
+    if (orientation == UIDeviceOrientationLandscapeLeft)  return M_PI_2;
+    if (orientation == UIDeviceOrientationLandscapeRight) return -M_PI_2;
+
+    // 设备方向未知时退回场景方向
+    if (@available(iOS 13.0, *)) {
+        UIWindowScene *scene = SFActiveWindowScene();
+        if (scene) {
+            UIInterfaceOrientation io = scene.interfaceOrientation;
+            if (io == UIInterfaceOrientationLandscapeLeft)  return M_PI_2;
+            if (io == UIInterfaceOrientationLandscapeRight) return -M_PI_2;
+        }
+    }
+    return 0.0;
+}
+
 CGSize SFVirtualScreenSize(void) {
     CGSize screen = SFScreenBounds().size;
     if (screen.width <= 1.0 || screen.height <= 1.0) return screen;

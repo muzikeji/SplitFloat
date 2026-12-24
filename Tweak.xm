@@ -294,6 +294,41 @@ static NSString *SFBundleIdentifierOfApplication(id application) {
     return nil;
 }
 
+// 把一段 URL 解析成「该由哪个 App 打开」，能解析就改成浮窗启动并返回 YES
+static NSString *SFBundleIdentifierForURLString(NSString *string) {
+    if (string.length == 0) return nil;
+    NSString *bundleIdentifier = nil;
+    @try {
+        Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+        id workspace = nil;
+        SEL defaultSel = NSSelectorFromString(@"defaultWorkspace");
+        if ([workspaceClass respondsToSelector:defaultSel]) {
+            workspace = ((id (*)(id, SEL))objc_msgSend)((id)workspaceClass, defaultSel);
+        }
+        SEL lookup = NSSelectorFromString(@"applicationForOpeningURL:");
+        if (workspace && [workspace respondsToSelector:lookup]) {
+            id proxy = ((id (*)(id, SEL, id))objc_msgSend)(workspace, lookup, [NSURL URLWithString:string]);
+            bundleIdentifier = SFBundleIdentifierOfApplication(proxy);
+        }
+    } @catch (NSException *e) {
+        bundleIdentifier = nil;
+    }
+    return bundleIdentifier;
+}
+
+static BOOL SFFloatForURLString(NSString *string, NSString *bundleIdentifier) {
+    if (string.length == 0 || bundleIdentifier.length == 0) return NO;
+    if ([bundleIdentifier isEqualToString:@"com.apple.springboard"]) return NO;
+    if (![SFPreferences boolForKey:@"SFURLSchemeFloating" fallback:YES]) return NO;
+
+    SFFileLog(@"URL 唤起 %@（%@），改为浮窗启动", bundleIdentifier, string);
+    __block NSString *target = bundleIdentifier;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[SFWindowManager sharedInstance] openFloatingForBundleIdentifier:target];
+    });
+    return YES;
+}
+
 %group SFURLGroup
 
 %hook FBSystemService
@@ -302,13 +337,7 @@ static NSString *SFBundleIdentifierOfApplication(id application) {
     if ([SFPreferences boolForKey:@"SFURLSchemeFloating" fallback:YES]) {
         NSString *url = SFFindURLInObject(options, 0);
         NSString *bundleIdentifier = SFBundleIdentifierOfApplication(application);
-        if (url.length && bundleIdentifier.length &&
-            ![bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
-            SFFileLog(@"URL 唤起 %@（%@），改为浮窗启动", bundleIdentifier, url);
-            __block NSString *target = bundleIdentifier;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [[SFWindowManager sharedInstance] openFloatingForBundleIdentifier:target];
-            });
+        if (SFFloatForURLString(url, bundleIdentifier)) {
             if (completion) {
                 void (^done)(id, id) = completion;
                 done(nil, nil);
@@ -320,42 +349,39 @@ static NSString *SFBundleIdentifierOfApplication(id application) {
 }
 
 - (void)openURL:(id)url withOptions:(id)options completion:(id)completion {
-    if ([SFPreferences boolForKey:@"SFURLSchemeFloating" fallback:YES]) {
-        NSString *string = SFFindURLInObject(url, 0);
-        if (string.length) {
-            Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
-            id proxy = nil;
-            @try {
-                SEL sel = NSSelectorFromString(@"defaultWorkspace");
-                id ws = nil;
-                if ([workspaceClass respondsToSelector:sel]) {
-                    ws = ((id (*)(id, SEL))objc_msgSend)((id)workspaceClass, sel);
-                }
-                SEL lookup = NSSelectorFromString(@"applicationForOpeningURL:");
-                if (ws && [ws respondsToSelector:lookup]) {
-                    proxy = ((id (*)(id, SEL, id))objc_msgSend)(ws, lookup,
-                                                               [NSURL URLWithString:string]);
-                }
-            } @catch (NSException *e) {
-                proxy = nil;
-            }
-            NSString *bundleIdentifier = nil;
-            @try { bundleIdentifier = [proxy valueForKey:@"bundleIdentifier"]; } @catch (NSException *e) {}
-            if (bundleIdentifier.length) {
-                SFFileLog(@"URL 唤起 %@（%@），改为浮窗启动", bundleIdentifier, string);
-                __block NSString *target = bundleIdentifier;
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [[SFWindowManager sharedInstance] openFloatingForBundleIdentifier:target];
-                });
-                if (completion) {
-                    void (^done)(id, id) = completion;
-                    done(nil, nil);
-                }
-                return;
-            }
+    NSString *string = SFFindURLInObject(url, 0);
+    if (SFFloatForURLString(string, SFBundleIdentifierForURLString(string))) {
+        if (completion) {
+            void (^done)(id, id) = completion;
+            done(nil, nil);
         }
+        return;
     }
     %orig;
+}
+
+%end
+
+// iOS 16/17 里不少 URL 唤起并不经过 FBSystemService，而是直接落到 LSApplicationWorkspace，
+// 这三个入口都得拦，否则「URL Schemes 唤起也走浮窗」看起来就是不生效。
+%hook LSApplicationWorkspace
+
+- (BOOL)openURL:(id)url withOptions:(id)options {
+    NSString *string = SFFindURLInObject(url, 0);
+    if (SFFloatForURLString(string, SFBundleIdentifierForURLString(string))) return YES;
+    return %orig;
+}
+
+- (BOOL)openSensitiveURL:(id)url withOptions:(id)options {
+    NSString *string = SFFindURLInObject(url, 0);
+    if (SFFloatForURLString(string, SFBundleIdentifierForURLString(string))) return YES;
+    return %orig;
+}
+
+- (BOOL)openURL:(id)url withOptions:(id)options error:(id *)error {
+    NSString *string = SFFindURLInObject(url, 0);
+    if (SFFloatForURLString(string, SFBundleIdentifierForURLString(string))) return YES;
+    return %orig;
 }
 
 %end

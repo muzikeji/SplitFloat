@@ -20,6 +20,9 @@
 @property (nonatomic, copy) void (^onRequestRaise)(SFFloatingWindow *window);
 @property (nonatomic) CGFloat levelOffset;   // 由 manager 分配，保证新开的小窗压住旧的
 @property (nonatomic, readonly) BOOL minimized;  // 已缩成角落图标（此时不该吃触摸）
+@property (nonatomic, readonly) CGSize cardLogicalSize;  // 卡片内容尺寸（未受方向旋转影响）
+/// 屏幕坐标 → 卡片逻辑坐标（横屏时卡片被转过 90°，方向判定要在这个坐标系里做）
+- (CGPoint)logicalPointForScreenPoint:(CGPoint)point;
 
 - (instancetype)initWithAppInfo:(SFAppInfo *)appInfo;
 

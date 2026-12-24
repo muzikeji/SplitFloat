@@ -66,6 +66,15 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
 
 #pragma mark - 尺寸 / 位置
 
+// 本窗口自己所在的坐标空间：横屏时应用这个空间的宽高，图标才不会跑到屏幕中间
+- (CGRect)spaceBounds {
+    if (self.windowScene) {
+        CGRect bounds = self.windowScene.coordinateSpace.bounds;
+        if (!CGRectIsEmpty(bounds)) return bounds;
+    }
+    return SFScreenBounds();
+}
+
 - (CGFloat)preferredSize {
     CGFloat size = [SFPreferences floatForKey:@"SFMinimizedIconSize" fallback:SFMinimizedIconSize];
     return MAX(SFMinimizedIconSizeMin, MIN(size, SFMinimizedIconSizeMax));
@@ -180,7 +189,7 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
     CGFloat size = [self preferredSize];
     self.currentSize = size;
 
-    CGSize screen = SFScreenBounds().size;
+    CGSize screen = [self spaceBounds].size;
     CGFloat x = self.alignRight ? screen.width - size - SFIconMargin : SFIconMargin;
     CGFloat y = [self savedY];
     if (isnan(y)) y = [self defaultYForSize:size];
@@ -328,8 +337,10 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
 }
 
 - (void)handlePan:(UIPanGestureRecognizer *)gesture {
-    UIView *reference = SFFixedReferenceView();
-    CGPoint point = reference ? [gesture locationInView:reference] : [gesture locationInView:nil];
+    // 屏幕坐标（固定参考系）：横屏时参照窗口可能是被旋转过的 App 窗口，点会错位
+    UIWindow *window = gesture.view.window ?: self;
+    CGPoint point = [gesture locationInView:window];
+    if (window.screen) point = [window convertPoint:point toCoordinateSpace:window.screen.coordinateSpace];
 
     switch (gesture.state) {
         case UIGestureRecognizerStateBegan: {
@@ -347,7 +358,7 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
         case UIGestureRecognizerStateChanged: {
             if (!self.dragging) break;
             CGFloat size = self.frame.size.width;
-            CGSize screen = SFScreenBounds().size;
+            CGSize screen = [self spaceBounds].size;
             CGPoint center = self.dragStartCenter;
             // 只在垂直方向动：贴边图标横向乱跑很容易变成误触
             center.y += point.y - self.dragStartPoint.y;

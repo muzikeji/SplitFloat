@@ -35,6 +35,7 @@
 // 浮窗触摸路由状态
 @property (nonatomic, weak) SFFloatingWindow *swipeTarget;
 @property (nonatomic) CGPoint swipeStartPoint;
+@property (nonatomic) CGPoint swipeStartLocal;   // 起点在卡片自身坐标系里的位置（横屏时和屏幕坐标不同）
 @property (nonatomic) CGPoint swipeLastPoint;
 @property (nonatomic) NSTimeInterval swipeLastTime;
 @property (nonatomic) BOOL swipeTracking;
@@ -316,13 +317,15 @@
                 [self bringWindowToFront:hit];
 
                 // 2) 起点在卡片底部热区、且不在右下角缩放手柄上 → 可能是上划关闭
-                CGPoint local = [hit convertPoint:point fromCoordinateSpace:hit.screen.coordinateSpace];
-                CGFloat height = hit.bounds.size.height;
-                CGFloat width = hit.bounds.size.width;
+                //    用卡片自身坐标系：手机横过来时卡片转过 90°，屏幕坐标里的「下」并不是卡片的下
+                CGPoint local = [hit logicalPointForScreenPoint:point];
+                CGFloat height = hit.cardLogicalSize.height;
+                CGFloat width = hit.cardLogicalSize.width;
                 CGFloat zone = MAX(72.0, MIN(height * 0.45, 110.0));
                 BOOL inCorner = (local.x > width - 76.0) && (local.y > height - 76.0);
                 if (local.y >= height - zone && !inCorner) {
                     self.swipeTarget = hit;
+                    self.swipeStartLocal = local;
                     self.swipeStartPoint = point;
                     self.swipeLastPoint = point;
                     self.swipeLastTime = [NSDate timeIntervalSinceReferenceDate];
@@ -337,8 +340,9 @@
                 SFFloatingWindow *window = self.swipeTarget;
                 if (!window || window.hidden) { self.swipeTracking = NO; self.swipeTarget = nil; break; }
 
-                CGFloat dy = point.y - self.swipeStartPoint.y;
-                CGFloat dx = point.x - self.swipeStartPoint.x;
+                CGPoint local = [window logicalPointForScreenPoint:point];
+                CGFloat dy = local.y - self.swipeStartLocal.y;
+                CGFloat dx = local.x - self.swipeStartLocal.x;
 
                 if (!self.swipeVetoed) {
                     // 先留 12pt 死区：刚按下时的几像素抖动不能当成「方向不对」
@@ -350,7 +354,7 @@
                     } else {
                         [window swipeUpdateWithOffset:dy];
                         // 3) 往上拖超过卡片高度一半 → 直接关，不用等松手
-                        if (-dy >= window.bounds.size.height * 0.5) {
+                        if (-dy >= window.cardLogicalSize.height * 0.5) {
                             self.swipeTracking = NO;
                             self.swipeTarget = nil;
                             [window swipeCloseFromCurrentOffset];
