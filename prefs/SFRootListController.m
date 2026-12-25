@@ -18,7 +18,7 @@
 #define SFAccent      [UIColor colorWithRed:1.00 green:0.36 blue:0.55 alpha:1.0]
 #define SFAccent2     [UIColor colorWithRed:0.63 green:0.36 blue:0.90 alpha:1.0]
 
-static NSString *const kSFVersion = @"5.5.2";
+static NSString *const kSFVersion = @"5.5.3";
 
 // 面板追踪日志：设置进程崩掉时崩溃报告经常落不了盘，这里把每一步立刻写文件，
 // 事后看最后一行就知道停在哪一步。路径 /var/mobile/Library/Caches/MuziSplit-prefs.log
@@ -403,7 +403,7 @@ static NSArray *SFGroupMeta(void) {
 }
 
 - (void)viewDidLoad {
-    SFBreadcrumb(@"vdl:enter 5.5.2");
+    SFBreadcrumb(@"vdl:enter 5.5.3");
     [super viewDidLoad];
     SFBreadcrumb(@"vdl:super-done");
     UITableView *tv = nil;
@@ -507,54 +507,116 @@ static NSArray *SFGroupMeta(void) {
     return nil;
 }
 
+static NSMutableSet *gSFSelfCheckHits = nil;
+
+static void SFSelfCheckObserver(CFNotificationCenterRef center, void *observer,
+                                CFNotificationName name, const void *object,
+                                CFDictionaryRef userInfo) {
+    NSString *identifier = (__bridge NSString *)name;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!gSFSelfCheckHits) gSFSelfCheckHits = [NSMutableSet set];
+        if (identifier.length) [gSFSelfCheckHits addObject:identifier];
+    });
+}
+
+- (NSArray<NSString *> *)dylibReport {
+    NSMutableArray *lines = [NSMutableArray array];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray *candidates = [NSMutableArray arrayWithObjects:
+        @"/Library/MobileSubstrate/DynamicLibraries/SplitFloat.dylib",
+        @"/var/jb/Library/MobileSubstrate/DynamicLibraries/SplitFloat.dylib", nil];
+    NSString *base = @"/var/containers/Bundle/Application";
+    for (NSString *name in [fm contentsOfDirectoryAtPath:base error:NULL]) {
+        if (![name hasPrefix:@".jbroot"]) continue;
+        NSString *path = [NSString stringWithFormat:@"%@/%@/Library/MobileSubstrate/DynamicLibraries/SplitFloat.dylib", base, name];
+        if (![candidates containsObject:path]) [candidates addObject:path];
+    }
+    for (NSString *path in candidates) {
+        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:NULL];
+        if (!attrs) {
+            [lines addObject:[NSString stringWithFormat:@"✗ %@", path]];
+        } else {
+            NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+            formatter.dateFormat = @"MM-dd HH:mm";
+            [lines addObject:[NSString stringWithFormat:@"✓ %@  %llu KB  %@", path,
+                              [attrs fileSize] / 1024,
+                              [formatter stringFromDate:[attrs fileModificationDate]]]];
+        }
+    }
+    return lines;
+}
+
 - (void)runSelfCheck:(id)sender {
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+    if (!gSFSelfCheckHits) gSFSelfCheckHits = [NSMutableSet set];
+    [gSFSelfCheckHits removeAllObjects];
+
+    NSArray<NSString *> *names = @[@"com.muzikeji.splitfloat.selfcheck.alive",
+                                   @"com.muzikeji.splitfloat.selfcheck.a",
+                                   @"com.muzikeji.splitfloat.selfcheck.b",
+                                   @"com.muzikeji.splitfloat.selfcheck.c"];
+    CFNotificationCenterRef center = CFNotificationCenterGetDarwinNotifyCenter();
+    for (NSString *name in names) {
+        CFNotificationCenterAddObserver(center, NULL, SFSelfCheckObserver,
+                                        (__bridge CFStringRef)name, NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+    }
+
+    CFNotificationCenterPostNotification(center,
                                          CFSTR("com.muzikeji.splitfloat.selfcheck"),
                                          NULL, NULL, true);
 
     __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
-
-        NSString *verdict = nil;
-        NSString *snippet = nil;
-        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3.0];
-        while ([deadline timeIntervalSinceNow] > 0) {
-            usleep(200 * 1000);
-            NSString *tail = [self logTail];
-            NSRange range = [tail rangeOfString:@"SELFCHECK 收到" options:NSBackwardsSearch];
-            if (range.location != NSNotFound) {
-                snippet = [tail substringFromIndex:range.location];
-                verdict = @"✅ SpringBoard 侧有应答：插件已加载并运行。";
-                break;
-            }
+        for (NSString *name in names) {
+            CFNotificationCenterRemoveObserver(center, NULL, (__bridge CFStringRef)name, NULL);
         }
+
+        NSDictionary *state = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("SFSelfCheckState"),
+                                                                         CFSTR("com.muzikeji.splitfloat.prefs")));
+        BOOL prefsAlive = NO;
+        if ([state isKindOfClass:[NSDictionary class]]) {
+            NSTimeInterval stamp = [[state objectForKey:@"time"] doubleValue];
+            prefsAlive = ([[NSDate date] timeIntervalSince1970] - stamp) < 120.0;
+        }
+
+        NSMutableString *text = [NSMutableString string];
+        [text appendString:@"=== SpringBoard 回话 ===\n"];
+        if ([gSFSelfCheckHits containsObject:names[0]]) {
+            [text appendString:@"✓ 收到 alive：插件 dylib 在 SpringBoard 里加载并运行了。\n"];
+            if ([gSFSelfCheckHits containsObject:names[1]]) {
+                [text appendString:@"✓ 状态 a：已启动 + 把手在屏上（入口正常，问题在小窗构建）。\n"];
+            } else if ([gSFSelfCheckHits containsObject:names[2]]) {
+                [text appendString:@"⚠ 状态 b：已启动，但把手不在屏上（窗口没显示出来）。\n"];
+            } else if ([gSFSelfCheckHits containsObject:names[3]]) {
+                [text appendString:@"⚠ 状态 c：插件加载了，但 start 没跑起来（入口没安装）。\n"];
+            }
+        } else if (prefsAlive) {
+            [text appendString:@"✓ 通知没收到，但偏好里读到了刚写入的状态：插件在跑，通知通道被拦。\n"];
+            [text appendFormat:@"  started=%@ 把手=%@ 小窗=%@ 空间=%@\n",
+             [state objectForKey:@"started"], [state objectForKey:@"handle"],
+             [state objectForKey:@"windows"], [state objectForKey:@"space"]];
+        } else {
+            [text appendString:@"✗ 一条回话都没收到，偏好里也没有新状态：这个 dylib 没有被 SpringBoard 加载（或加载时崩了被跳过）。\n"];
+        }
+
+        [text appendString:@"\n=== 设备上的 dylib ===\n"];
+        [text appendString:[[self dylibReport] componentsJoinedByString:@"\n"]];
 
         NSString *tail = [self logTail];
-        NSMutableString *text = [NSMutableString string];
-        if (verdict) {
-            [text appendString:verdict];
-        } else if (tail.length) {
-            [text appendString:@"❌ SpringBoard 侧没有任何应答。插件这个 dylib 没有被 SpringBoard 加载，或者加载时崩溃被注入层跳过。"];
-        } else {
-            [text appendString:@"❌ 没有日志文件，SpringBoard 侧也没有应答：插件没被加载。"];
-        }
-        [text appendString:@"\n\n"];
-        if (snippet.length) [text appendFormat:@"--- 自检应答 ---\n%@\n", snippet];
-        [text appendString:@"\n--- 最近日志 ---\n"];
-        [text appendString:tail.length ? tail : @"（日志为空）"];
+        [text appendString:@"\n\n=== 最近日志 ===\n"];
+        [text appendString:tail.length ? tail : @"（没有日志文件：说明 SpringBoard 侧连写日志都没跑到，或写盘被拒）"];
 
-        dispatch_async(dispatch_get_main_queue(), ^{
-            SFLogViewController *controller = [[SFLogViewController alloc] init];
-            controller.logText = text;
-            if (self.navigationController) {
-                [self.navigationController pushViewController:controller animated:YES];
-            } else {
-                UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:controller];
-                [self presentViewController:nav animated:YES completion:nil];
-            }
-        });
+        SFLogViewController *controller = [[SFLogViewController alloc] init];
+        controller.logText = text;
+        if (self.navigationController) {
+            [self.navigationController pushViewController:controller animated:YES];
+        } else {
+            UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:controller];
+            [self presentViewController:nav animated:YES completion:nil];
+        }
     });
 }
 
