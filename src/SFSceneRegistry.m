@@ -1,5 +1,6 @@
 #import "SFSceneRegistry.h"
 #import "SFPrivateAPI.h"
+#import "SFUtil.h"
 #import "SFConfig.h"
 #import "SFDiagnostics.h"
 #import "SFPreferences.h"
@@ -208,6 +209,49 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
 }
 
 #pragma mark - 前台状态
+
++ (void)pinSceneToPortrait:(id)scene {
+    if (!scene) return;
+    @try {
+        if (![scene respondsToSelector:@selector(settings)]) return;
+        id settings = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(settings));
+        if (![settings respondsToSelector:@selector(mutableCopy)]) return;
+        id mutable = ((id (*)(id, SEL))objc_msgSend)(settings, @selector(mutableCopy));
+        if (!mutable) return;
+
+        // ① 方向钉竖屏
+        SEL ioSelector = NSSelectorFromString(@"setInterfaceOrientation:");
+        if ([mutable respondsToSelector:ioSelector]) {
+            ((void (*)(id, SEL, NSInteger))objc_msgSend)(mutable, ioSelector,
+                                                        (NSInteger)UIInterfaceOrientationPortrait);
+        }
+        // ② 关键：场景尺寸也钉成竖屏。只改方向不改尺寸时，App 仍按横屏屏幕尺寸排一遍版，
+        //    塞进竖卡片里就是「上下两条大黑边」。
+        SEL frameSelector = NSSelectorFromString(@"setFrame:");
+        if ([mutable respondsToSelector:frameSelector]) {
+            CGRect screen = SFScreenBounds();
+            CGFloat w = MIN(screen.size.width, screen.size.height);
+            CGFloat h = MAX(screen.size.width, screen.size.height);
+            if (w > 1.0 && h > 1.0) {
+                ((void (*)(id, SEL, CGRect))objc_msgSend)(mutable, frameSelector,
+                                                          CGRectMake(0, 0, w, h));
+            }
+        }
+        if ([scene respondsToSelector:@selector(updateSettings:withTransitionContext:)] ||
+            [scene respondsToSelector:@selector(updateSettings:withTransitionContext:completion:)]) {
+            [self pushSettings:mutable toScene:scene];
+        }
+    } @catch (NSException *e) {
+        SFLog(@"钉竖屏失败: %@", e.reason);
+    }
+}
+
++ (void)pinAllHostedScenesToPortrait {
+    for (NSString *bundleIdentifier in [self managedBundleIdentifiers]) {
+        id scene = [self sceneForBundleIdentifier:bundleIdentifier];
+        if (scene) [self pinSceneToPortrait:scene];
+    }
+}
 
 + (void)setScene:(id)scene foreground:(BOOL)foreground {
     if (!scene) return;
@@ -530,6 +574,8 @@ static NSMutableSet<NSString *> *SFRegisteredCamBundles(void) {
         if (++tick % 2 == 0) {
             [SFSceneRegistry broadcastHostedState:bundleIdentifier hosted:YES];
         }
+        // App 有时会自己把场景设置推回横屏，定期重钉竖屏（小窗不跟随重力旋转）
+        if (scene && tick % 3 == 0) [SFSceneRegistry pinSceneToPortrait:scene];
     });
     dispatch_resume(timer);
     SFKeepAliveTimers()[bundleIdentifier] = timer;
