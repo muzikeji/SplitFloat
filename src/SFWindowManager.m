@@ -193,6 +193,11 @@ static void SFURLTargetCallback(CFNotificationCenterRef center, void *observer,
     // 小窗与里面的 App 都钉死在竖屏：转手机不重排、不旋转。
     // 但 App 的场景会自己跟着重力改方向，所以这里每次方向变化都重新钉一次。
     [SFSceneRegistry pinAllHostedScenesToPortrait];
+
+    // 方向一变就让每个小窗重新摆一次：旋转回来能自适应回原比例，而不是卡在旋转中途的形状。
+    for (SFFloatingWindow *window in self.windows.allValues) {
+        [window relayoutForScreenRotation];
+    }
     SFFileLog(@"设备方向变化：%ld 场景空间=%.0fx%.0f（小窗保持竖屏，不跟随旋转）",
               (long)orientation,
               SFActiveWindowScene().coordinateSpace.bounds.size.width,
