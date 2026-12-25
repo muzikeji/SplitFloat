@@ -18,7 +18,7 @@
 #define SFAccent      [UIColor colorWithRed:1.00 green:0.36 blue:0.55 alpha:1.0]
 #define SFAccent2     [UIColor colorWithRed:0.63 green:0.36 blue:0.90 alpha:1.0]
 
-static NSString *const kSFVersion = @"5.5.0";
+static NSString *const kSFVersion = @"5.5.1";
 
 // 面板追踪日志：设置进程崩掉时崩溃报告经常落不了盘，这里把每一步立刻写文件，
 // 事后看最后一行就知道停在哪一步。路径 /var/mobile/Library/Caches/MuziSplit-prefs.log
@@ -52,6 +52,11 @@ static void SFBreadcrumb(NSString *fmt, ...) {
     NSString *line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], msg];
     [[old stringByAppendingString:line] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 }
+
+@interface SFLogViewController : UIViewController
+@property (nonatomic, copy) NSString *logText;
+@end
+
 
 @interface PSSpecifier (SFSegment)
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
@@ -325,40 +330,6 @@ static NSArray *SFGroupMeta(void) {
 }
 
 
-#pragma mark - 运行日志
-
-@interface SFLogViewController : UIViewController
-@property (nonatomic, copy) NSString *logText;
-@end
-
-@implementation SFLogViewController
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title = @"运行日志";
-    if ([self.view respondsToSelector:@selector(setBackgroundColor:)]) {
-        self.view.backgroundColor = [UIColor systemBackgroundColor];
-    }
-    UITextView *textView = [[UITextView alloc] initWithFrame:self.view.bounds];
-    textView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    textView.editable = NO;
-    textView.alwaysBounceVertical = YES;
-    textView.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];
-    textView.text = self.logText.length ? self.logText : @"日志还是空的。";
-    [self.view addSubview:textView];
-    self.navigationItem.rightBarButtonItem =
-        [[UIBarButtonItem alloc] initWithTitle:@"复制"
-                                         style:UIBarButtonItemStylePlain
-                                        target:self
-                                        action:@selector(copyLog)];
-}
-
-- (void)copyLog {
-    [UIPasteboard generalPasteboard].string = self.logText ?: @"";
-}
-
-@end
-
 #pragma mark - 渐变 Hero
 
 - (UIView *)heroView {
@@ -431,7 +402,7 @@ static NSArray *SFGroupMeta(void) {
 }
 
 - (void)viewDidLoad {
-    SFBreadcrumb(@"vdl:enter 5.5.0");
+    SFBreadcrumb(@"vdl:enter 5.5.1");
     [super viewDidLoad];
     SFBreadcrumb(@"vdl:super-done");
     UITableView *tv = nil;
@@ -531,6 +502,37 @@ static NSArray *SFGroupMeta(void) {
 
 - (void)respringDevice:(id)sender {
     SFRespring();
+}
+
+@end
+
+#pragma mark - 运行日志
+
+
+@implementation SFLogViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"运行日志";
+    if ([self.view respondsToSelector:@selector(setBackgroundColor:)]) {
+        self.view.backgroundColor = [UIColor systemBackgroundColor];
+    }
+    UITextView *textView = [[UITextView alloc] initWithFrame:self.view.bounds];
+    textView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    textView.editable = NO;
+    textView.alwaysBounceVertical = YES;
+    textView.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];
+    textView.text = self.logText.length ? self.logText : @"日志还是空的。";
+    [self.view addSubview:textView];
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithTitle:@"复制"
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(copyLog)];
+}
+
+- (void)copyLog {
+    [UIPasteboard generalPasteboard].string = self.logText ?: @"";
 }
 
 @end
