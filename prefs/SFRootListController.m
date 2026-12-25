@@ -18,7 +18,7 @@
 #define SFAccent      [UIColor colorWithRed:1.00 green:0.36 blue:0.55 alpha:1.0]
 #define SFAccent2     [UIColor colorWithRed:0.63 green:0.36 blue:0.90 alpha:1.0]
 
-static NSString *const kSFVersion = @"5.5.1";
+static NSString *const kSFVersion = @"5.5.2";
 
 // 面板追踪日志：设置进程崩掉时崩溃报告经常落不了盘，这里把每一步立刻写文件，
 // 事后看最后一行就知道停在哪一步。路径 /var/mobile/Library/Caches/MuziSplit-prefs.log
@@ -315,6 +315,7 @@ static NSArray *SFGroupMeta(void) {
         [specs addObject:[self group:@"关于 MuziSplit"
                               footer:[NSString stringWithFormat:@"版本 %@\n设置文件：%@\n日志：/var/mobile/Library/Caches/SplitFloat.log",
                                       kSFVersion, SFPrimaryPath()]]];
+        [specs addObject:[self button:@"运行自检（判断插件是否在跑）" action:@selector(runSelfCheck:) icon:@"sf_info.png"]];
         [specs addObject:[self button:@"查看运行日志" action:@selector(showLogs:) icon:@"sf_info.png"]];
         [specs addObject:[self button:@"恢复默认值" action:@selector(resetSettings:) icon:@"sf_info.png"]];
         [specs addObject:[self button:@"注销 SpringBoard" action:@selector(respringDevice:) icon:@"sf_info.png"]];
@@ -402,7 +403,7 @@ static NSArray *SFGroupMeta(void) {
 }
 
 - (void)viewDidLoad {
-    SFBreadcrumb(@"vdl:enter 5.5.1");
+    SFBreadcrumb(@"vdl:enter 5.5.2");
     [super viewDidLoad];
     SFBreadcrumb(@"vdl:super-done");
     UITableView *tv = nil;
@@ -489,6 +490,72 @@ static NSArray *SFGroupMeta(void) {
         UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:controller];
         [self presentViewController:nav animated:YES completion:nil];
     }
+}
+
+
+- (NSString *)logTail {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *path in [self logFilePaths]) {
+        if (![fm fileExistsAtPath:path]) continue;
+        NSData *data = [NSData dataWithContentsOfFile:path];
+        if (data.length == 0) continue;
+        NSUInteger limit = 24 * 1024;
+        if (data.length > limit) data = [data subdataWithRange:NSMakeRange(data.length - limit, limit)];
+        NSString *chunk = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        if (chunk.length) return chunk;
+    }
+    return nil;
+}
+
+- (void)runSelfCheck:(id)sender {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.muzikeji.splitfloat.selfcheck"),
+                                         NULL, NULL, true);
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+
+        NSString *verdict = nil;
+        NSString *snippet = nil;
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3.0];
+        while ([deadline timeIntervalSinceNow] > 0) {
+            usleep(200 * 1000);
+            NSString *tail = [self logTail];
+            NSRange range = [tail rangeOfString:@"SELFCHECK 收到" options:NSBackwardsSearch];
+            if (range.location != NSNotFound) {
+                snippet = [tail substringFromIndex:range.location];
+                verdict = @"✅ SpringBoard 侧有应答：插件已加载并运行。";
+                break;
+            }
+        }
+
+        NSString *tail = [self logTail];
+        NSMutableString *text = [NSMutableString string];
+        if (verdict) {
+            [text appendString:verdict];
+        } else if (tail.length) {
+            [text appendString:@"❌ SpringBoard 侧没有任何应答。插件这个 dylib 没有被 SpringBoard 加载，或者加载时崩溃被注入层跳过。"];
+        } else {
+            [text appendString:@"❌ 没有日志文件，SpringBoard 侧也没有应答：插件没被加载。"];
+        }
+        [text appendString:@"\n\n"];
+        if (snippet.length) [text appendFormat:@"--- 自检应答 ---\n%@\n", snippet];
+        [text appendString:@"\n--- 最近日志 ---\n"];
+        [text appendString:tail.length ? tail : @"（日志为空）"];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SFLogViewController *controller = [[SFLogViewController alloc] init];
+            controller.logText = text;
+            if (self.navigationController) {
+                [self.navigationController pushViewController:controller animated:YES];
+            } else {
+                UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:controller];
+                [self presentViewController:nav animated:YES completion:nil];
+            }
+        });
+    });
 }
 
 - (void)resetSettings:(id)sender {

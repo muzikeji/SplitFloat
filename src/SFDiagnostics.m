@@ -4,6 +4,8 @@
 #import "SFPrivateAPI.h"
 #import "SFUtil.h"
 #import "SFConfig.h"
+#import "SFWindowManager.h"
+#import "SFEdgeHandleWindow.h"
 
 @interface SFDiagnostics ()
 @property (nonatomic, strong) NSMutableArray<NSString *> *buffer;
@@ -231,3 +233,62 @@ void SFWriteHeartbeat(void) {
 }
 
 @end
+
+#pragma mark - 自检应答
+
+static void SFCheckNotifyCallback(CFNotificationCenterRef center, void *observer,
+                                  CFNotificationName name, const void *object,
+                                  CFDictionaryRef userInfo) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @autoreleasepool {
+            SFWindowManager *manager = [SFWindowManager sharedInstance];
+            id startedObject = [manager valueForKey:@"started"];
+            id windowsObject = [manager valueForKey:@"windows"];
+            NSUInteger windowCount = [windowsObject respondsToSelector:@selector(count)]
+                ? (NSUInteger)[windowsObject count] : 0;
+            BOOL handleVisible = [[SFEdgeHandleWindow sharedHandle] isVisibleOnScreen];
+
+            CGSize space = CGSizeZero;
+            @try {
+                for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+                    if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+                    space = ((UIWindowScene *)scene).coordinateSpace.bounds.size;
+                    break;
+                }
+            } @catch (NSException *e) {
+            }
+
+            SFFileLog(@"SELFCHECK 收到：started=%@ 小窗=%lu 把手=%@ 空间=%.0fx%.0f 设备方向=%ld 内容角=%.0f°",
+                      [startedObject boolValue] ? @"是" : @"否",
+                      (unsigned long)windowCount,
+                      handleVisible ? @"在屏上" : @"不在屏上",
+                      space.width, space.height,
+                      (long)[UIDevice currentDevice].orientation,
+                      SFContentRotationAngle() * 180.0 / M_PI);
+            SFFileLog(@"SELFCHECK 结束");
+        }
+    });
+}
+
+void SFInstallSelfCheckResponder(void) {
+    static BOOL installed = NO;
+    if (installed) return;
+    installed = YES;
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL,
+                                    SFCheckNotifyCallback,
+                                    CFSTR("com.muzikeji.splitfloat.selfcheck"),
+                                    NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+    SFFileLog(@"自检应答已安装");
+}
+
+// 比 %ctor 更早：只要 dylib 被加载，这一行一定写进日志。
+// 用来回答「到底是插件没加载，还是加载了但 hook 崩了」。
+__attribute__((constructor)) static void SFDiagnosticsBootstrap(void) {
+    @autoreleasepool {
+        SFFileLog(@"===== dylib 已加载（constructor，进程=%@）=====",
+                  [[NSProcessInfo processInfo] processName]);
+        SFInstallSelfCheckResponder();
+    }
+}

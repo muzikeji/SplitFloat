@@ -438,6 +438,7 @@ static BOOL SFFloatForURLString(NSString *string, NSString *bundleIdentifier) {
         %init(SFKeepAliveGroup);
         %init(SFURLGroup);
         [SFSceneRegistry markHooksInstalled];
+        SFInstallSelfCheckResponder();
         SFFileLog(@"已安装场景保活 hook（仅对已登记 App 生效）");
         SFLog(@"SplitFloat 3.0.0 注入 SpringBoard");
 
