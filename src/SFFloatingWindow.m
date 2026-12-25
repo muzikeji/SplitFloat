@@ -323,8 +323,32 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     originX = MIN(MAX(12.0, originX), space.size.width - foot.width - 12.0);
     originY = MIN(MAX(12.0, originY), space.size.height - foot.height - 12.0);
 
+    CGRect target = CGRectMake(originX, originY, foot.width, foot.height);
+
+    // 兜底：算出个不合理的盒子（空/比屏幕还大/完全在屏外）就退回竖屏默认卡片，
+    // 宁可是普通的竖卡片，也不能出现「点了没反应」。
+    CGRect visible = CGRectMake(0, 0, space.size.width, space.size.height);
+    BOOL sane = target.size.width > 40.0 && target.size.height > 40.0 &&
+                target.size.width <= space.size.width && target.size.height <= space.size.height &&
+                CGRectIntersectsRect(target, visible);
+    if (!sane) {
+        CGFloat width = floor(space.size.width * 0.62);
+        CGFloat height = floor(width * 2.0);
+        if (height > space.size.height - 120.0) {
+            height = MAX(SFWindowMinHeight, space.size.height - 120.0);
+        }
+        width = MAX(SFWindowMinWidth, width);
+        target = CGRectMake(space.size.width - width - 12.0, SFTopInset() + 14.0, width, height);
+        SFFileLog(@"几何兜底：%@ space=%@ 原=%@ 改成竖卡片", self.appInfo.bundleIdentifier,
+                  NSStringFromCGSize(space.size), NSStringFromCGSize(foot));
+    }
+
     self.transform = CGAffineTransformIdentity;
-    self.frame = CGRectMake(originX, originY, foot.width, foot.height);
+    self.frame = target;
+    SFFileLog(@"排版 %@ 旋转=%@ 角=%.0f° space=%@ frame=%@",
+              self.appInfo.bundleIdentifier, self.rotatedMode ? @"是" : @"否",
+              self.rotationAngle * 180.0 / M_PI, NSStringFromCGSize(space.size),
+              NSStringFromCGRect(target));
 }
 
 // App 画面按整屏尺寸渲染。卡片比例和屏幕一致时，等比缩放刚好铺满，没有任何黑边。
@@ -780,6 +804,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         return;
     }
     self.started = YES;
+    if (self.frame.size.width < 40.0 || self.frame.size.height < 40.0) [self resetFrame];
     self.hidden = NO;
     self.alpha = 0.0;
     self.transform = CGAffineTransformMakeScale(0.94, 0.94);

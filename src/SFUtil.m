@@ -1,5 +1,7 @@
 #import "SFUtil.h"
+#import "SFDiagnostics.h"
 #import <objc/message.h>
+#import <objc/runtime.h>
 
 UIWindowScene *SFActiveWindowScene(void) {
     UIApplication *app = [UIApplication sharedApplication];
@@ -197,13 +199,32 @@ UIInterfaceOrientation SFAppInterfaceOrientation(void) {
 // 小窗就不会跟着重力转；要「横着显示」由内容层自己转，角度可精确推导。
 void SFDisableWindowAutorotate(UIWindow *window) {
     if (!window) return;
-    SEL selector = NSSelectorFromString(@"setAutorotates:forceUpdateInterfaceOrientation:");
-    if ([window respondsToSelector:selector]) {
-        @try {
-            ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(window, selector, NO, YES);
-        } @catch (NSException *e) {
+
+    // 只在主队列的下一次循环里调用一次：窗口此时已经建好并且即将/已经显示，
+    // 和 MUPill 的调用时机一致（rootViewController 已就位、窗口已 w.hidden = NO），
+    // 绝不在 -init 里同步打这个私有方法，否则窗口可能整个不显示。
+    static char kSFAutorotateFlagKey;
+    if (objc_getAssociatedObject(window, &kSFAutorotateFlagKey)) return;
+    objc_setAssociatedObject(window, &kSFAutorotateFlagKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    UIWindow *target = window;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        SEL selector = NSSelectorFromString(@"setAutorotates:forceUpdateInterfaceOrientation:");
+        if (![target respondsToSelector:selector]) {
+            SFFileLog(@"关自动旋转：%@ 没有 setAutorotates，跳过", NSStringFromClass([target class]));
+            return;
         }
-    }
+        if (!target.windowScene) {
+            SFFileLog(@"关自动旋转：%@ 还没有 windowScene，跳过", NSStringFromClass([target class]));
+            return;
+        }
+        @try {
+            ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(target, selector, NO, YES);
+            SFFileLog(@"关自动旋转成功：%@ level=%.0f", NSStringFromClass([target class]), target.windowLevel);
+        } @catch (NSException *e) {
+            SFFileLog(@"关自动旋转异常：%@", e.reason);
+        }
+    });
 }
 
 // 内容要转的角度：只由「手机怎么拿」决定，两个确定的横屏状态，不给第三种。
@@ -213,11 +234,9 @@ void SFDisableWindowAutorotate(UIWindow *window) {
 //   手机向右转（灵动岛在左）    → +90° 顶部朝远端宽边
 // 倒扣/平放/未知一律按 0°，所以绝不会转成顶部朝灵动岛或倒过来。
 CGFloat SFContentRotationAngle(void) {
+    // 只认当前这一次的朝向：读不到/平放/倒扣就当竖屏（0°）。
+    // 不要用缓存值兜底——缓存里留着上一次横屏，会出现「明明竖着却转 90°」。
     UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
-    if (orientation != UIDeviceOrientationLandscapeLeft &&
-        orientation != UIDeviceOrientationLandscapeRight) {
-        orientation = gSFLastKnownOrientation;
-    }
     switch (orientation) {
         case UIDeviceOrientationLandscapeLeft:  return -M_PI_2;
         case UIDeviceOrientationLandscapeRight: return  M_PI_2;
