@@ -212,6 +212,12 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
 
 + (void)pinSceneToPortrait:(id)scene {
     if (!scene) return;
+    // 窗口空间本身就是横的时候不要再把 App 钉竖屏：否则画面是竖的、卡片是横的，反而留黑边
+    UIWindowScene *windowScene = SFActiveWindowScene();
+    if (windowScene) {
+        CGSize space = windowScene.coordinateSpace.bounds.size;
+        if (space.width > space.height) return;
+    }
     @try {
         if (![scene respondsToSelector:@selector(settings)]) return;
         id settings = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(settings));

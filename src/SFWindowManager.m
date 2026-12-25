@@ -194,8 +194,13 @@ static void SFURLTargetCallback(CFNotificationCenterRef center, void *observer,
     // 但 App 的场景会自己跟着重力改方向，所以这里每次方向变化都重新钉一次。
     [SFSceneRegistry pinAllHostedScenesToPortrait];
 
-    // 方向一变就让每个小窗重新摆一次：旋转回来能自适应回原比例，而不是卡在旋转中途的形状。
+    // 方向一变：先把小窗挂到「当前前台那个场景」上（场景就是看得见的屏幕方向），
+    // 再重新摆一次 —— 这样横屏时窗口空间本身就是横的，不会出现「卡片躺着 + 一半在屏幕外」。
+    UIWindowScene *scene = SFActiveWindowScene();
     for (SFFloatingWindow *window in self.windows.allValues) {
+        if (scene && window.windowScene != scene) {
+            @try { window.windowScene = scene; } @catch (NSException *e) {}
+        }
         [window relayoutForScreenRotation];
     }
     SFFileLog(@"设备方向变化：%ld 场景空间=%.0fx%.0f（小窗保持竖屏，不跟随旋转）",
