@@ -206,13 +206,23 @@ void SFDisableWindowAutorotate(UIWindow *window) {
     }
 }
 
-// 横屏时内容要转的角度：与 MUPill 完全一致（LandscapeLeft = -90°，LandscapeRight = +90°）
+// 内容要转的角度：只由「手机怎么拿」决定，两个确定的横屏状态，不给第三种。
+// 卡片本身不跟重力转（窗口已关自动旋转），这里只是把竖屏内容摆正：
+//   手机竖着                    → 0°   顶部朝灵动岛
+//   手机向左转（灵动岛在右）    → -90° 顶部朝远端宽边
+//   手机向右转（灵动岛在左）    → +90° 顶部朝远端宽边
+// 倒扣/平放/未知一律按 0°，所以绝不会转成顶部朝灵动岛或倒过来。
 CGFloat SFContentRotationAngle(void) {
-    UIInterfaceOrientation orientation = SFAppInterfaceOrientation();
-    if (orientation == UIInterfaceOrientationLandscapeLeft)  return -M_PI_2;
-    if (orientation == UIInterfaceOrientationLandscapeRight) return M_PI_2;
-    if (orientation == UIInterfaceOrientationPortraitUpsideDown) return M_PI;
-    return 0.0;
+    UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
+    if (orientation != UIDeviceOrientationLandscapeLeft &&
+        orientation != UIDeviceOrientationLandscapeRight) {
+        orientation = gSFLastKnownOrientation;
+    }
+    switch (orientation) {
+        case UIDeviceOrientationLandscapeLeft:  return -M_PI_2;
+        case UIDeviceOrientationLandscapeRight: return  M_PI_2;
+        default: return 0.0;
+    }
 }
 
 BOOL SFDeviceIsLandscape(void) {

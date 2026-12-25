@@ -251,8 +251,9 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     return SFScreenBounds();
 }
 
-// 窗口本身不转（已关自动旋转），只有内容层按前台 App 的方向转：
-// 前台 App 竖屏 → 不转；前台 App 横屏 → 转 ±90°，卡片占地在竖屏空间里宽高互换。
+// 窗口本身不转（已关自动旋转），只有内容层按「手机怎么拿」摆正：
+// 手机竖着 → 不转（顶部朝灵动岛）；手机横着 → 转 ±90°（顶部朝远端宽边），
+// 卡片占地在竖屏空间里宽高互换，内容仍按竖屏排版，不会再出现黑卡/缩在中间。
 - (BOOL)needsRotation {
     CGRect space = [self spaceBounds];
     if (space.size.width > space.size.height) return NO;   // 空间本身就是横的
