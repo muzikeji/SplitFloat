@@ -42,8 +42,6 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
 @property (nonatomic, strong) UIView *rotateHost; // 卡片内容容器：需要时整体转 90°
 @property (nonatomic) BOOL rotatedMode;           // 手机横着、而窗口坐标空间仍是竖的
 @property (nonatomic) CGSize cardLogicalSize;
-@property (nonatomic) BOOL adjustingAspect;
-@property (nonatomic) BOOL aspectFixScheduled;   // 正在按 App 画面比例改卡片尺寸，防重入     // 卡片自身（内容）尺寸，未旋转
 @property (nonatomic) CGFloat rotationAngle;      // 内容要转的角度（已废弃：始终 0）
 @property (nonatomic) CGSize lastSpaceSize;       // 上次排布时的坐标空间（变了才重排）
 @property (nonatomic) BOOL relayouting;
@@ -95,7 +93,8 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     [_rotateHost addSubview:_cardView];
 
     _sceneContainer = [[UIView alloc] initWithFrame:_cardView.bounds];
-    _sceneContainer.backgroundColor = [UIColor blackColor];
+    // 用卡片底色而不是纯黑：App 重排画面的一瞬间也不会闪出一大块死黑
+    _sceneContainer.backgroundColor = [UIColor clearColor];
     _sceneContainer.clipsToBounds = YES;
     _sceneContainer.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [_cardView addSubview:_sceneContainer];
@@ -257,11 +256,13 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     return NO;
 }
 
-// App 实际渲染尺寸（内容视口）：转过 90° 时宽高互换
+// App 实际渲染尺寸（内容视口）：永远是竖屏（短边 × 长边）。
+// 这样旋转屏幕时画面尺寸不变 —— 中途不会重排成横的再缩回去（那就是「旋转时一大块黑」的来源），
+// 也不用再靠卡片改比例去兜底。
 - (CGSize)visualSize {
-    CGRect space = [self spaceBounds];
-    if ([self needsRotation]) return CGSizeMake(space.size.height, space.size.width);
-    return space.size;
+    CGSize space = [self spaceBounds].size;
+    if (space.width <= 1.0 || space.height <= 1.0) return space;
+    return CGSizeMake(MIN(space.width, space.height), MAX(space.width, space.height));
 }
 
 // 卡片比例锁死内容视口比例，这样塞进去的 App 画面能正好填满，不会留黑边
@@ -334,68 +335,11 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     CGSize visual = [self visualSize];
     if (visual.width <= 1 || visual.height <= 1) return;
 
-    // 画面比例和卡片比例不一致（典型：App 自己按横屏渲染，卡片是竖的）→ 等比缩放会留两条黑边。
-    // 先给「把 App 场景钉成竖屏」留 1.2s，仍然不一致再把卡片改成画面比例兜底，黑边一律不留。
-    if (visual.width > 1.0 && visual.height > 1.0 && box.width > 1.0 && box.height > 1.0) {
-        CGFloat visualAspect = visual.width / visual.height;
-        CGFloat boxAspect = box.width / box.height;
-        if (fabs(visualAspect - boxAspect) / MAX(boxAspect, 0.001) > 0.04) {
-            [self scheduleAspectFix];
-        }
-    }
-
     CGFloat scale = MIN(box.width / visual.width, box.height / visual.height);
     content.transform = CGAffineTransformIdentity;
     content.bounds = CGRectMake(0, 0, visual.width, visual.height);
     content.center = CGPointMake(box.width / 2.0, box.height / 2.0);
     content.transform = CGAffineTransformMakeScale(scale, scale);
-}
-
-// 兜底：App 场景没被钉成竖屏时，把卡片改成和画面同比例，画面才能正好铺满
-- (void)scheduleAspectFix {
-    if (self.aspectFixScheduled) return;
-    self.aspectFixScheduled = YES;
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        [weakSelf applyAspectFix];
-    });
-}
-
-- (void)applyAspectFix {
-    if (self.hidden || self.minimized) return;
-    UIView *content = self.sceneHost.contentView;
-    CGSize box = _sceneContainer.bounds.size;
-    CGSize visual = [self visualSize];
-    if (!content || box.width <= 1.0 || box.height <= 1.0 ||
-        visual.width <= 1.0 || visual.height <= 1.0) return;
-
-    CGFloat visualAspect = visual.width / visual.height;
-    if (fabs(visualAspect - box.width / box.height) / MAX(box.width / box.height, 0.001) <= 0.04) return;
-
-    CGRect space = [self spaceBounds];
-    CGFloat chrome = MAX(0.0, self.bounds.size.height - box.height);
-    CGFloat availWidth = space.size.width - 24.0;
-    CGFloat availHeight = space.size.height - 24.0;
-
-    // 铺满卡片：宽度先按「屏幕大半宽」起步，再按可用空间收
-    CGFloat width = MAX(self.bounds.size.width, space.size.width * 0.62);
-    width = MIN(width, availWidth);
-    CGFloat height = floor(width / visualAspect + chrome);
-    if (height > availHeight) {
-        height = availHeight;
-        width = floor((height - chrome) * visualAspect);
-    }
-    if (width < 120.0 || height < 120.0) return;
-
-    self.adjustingAspect = YES;
-    CGFloat x = MIN(MAX(12.0, self.frame.origin.x), MAX(12.0, space.size.width - width - 12.0));
-    CGFloat y = MIN(MAX(12.0, self.frame.origin.y), MAX(12.0, space.size.height - height - 12.0));
-    self.frame = CGRectMake(x, y, width, height);
-    self.adjustingAspect = NO;
-    [self layoutChrome];
-    SFFileLog(@"%@ 画面比例 %.2f 与卡片不一致，卡片改为 %@", self.appInfo.bundleIdentifier,
-              visualAspect, NSStringFromCGRect(self.frame));
 }
 
 // 坐标空间本身变了（例如 SpringBoard 的窗口空间被系统转了）才重排：
@@ -418,8 +362,32 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     self.relayouting = NO;
 }
 
+// 把窗口夹进当前坐标空间：整块卡片必须完整可见，
+// 旋转后 / 拖动中都不允许有一半跑到屏幕外面（大得放不下就等比缩小）。
+- (CGRect)clampedFrame:(CGRect)frame {
+    CGRect space = [self spaceBounds];
+    if (space.size.width < 2.0 || space.size.height < 2.0) return frame;
+    CGFloat margin = 8.0;
+    CGFloat maxWidth = MAX(space.size.width - margin * 2.0, 80.0);
+    CGFloat maxHeight = MAX(space.size.height - margin * 2.0, 80.0);
+    CGFloat width = MIN(frame.size.width, maxWidth);
+    CGFloat height = MIN(frame.size.height, maxHeight);
+
+    CGFloat x = frame.origin.x;
+    CGFloat y = frame.origin.y;
+    if (width != frame.size.width || height != frame.size.height) {
+        // 放不下就等比缩，保留比例，避免卡片变形
+        CGFloat k = MIN(maxWidth / MAX(frame.size.width, 1.0), maxHeight / MAX(frame.size.height, 1.0));
+        width  = floor(frame.size.width * k);
+        height = floor(frame.size.height * k);
+    }
+    x = MIN(MAX(x, margin), MAX(margin, space.size.width - width - margin));
+    y = MIN(MAX(y, margin), MAX(margin, space.size.height - height - margin));
+    return CGRectMake(x, y, width, height);
+}
+
 - (void)setFrame:(CGRect)frame {
-    [super setFrame:frame];
+    [super setFrame:[self clampedFrame:frame]];
     [self applyHostGeometry];
     [self layoutChrome];
 }
@@ -514,6 +482,20 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     return CGAffineTransformMakeTranslation(vector.x, vector.y);
 }
 
+// 屏幕坐标里的位移换算成「窗口自身坐标」里的位移。
+// 旋转后窗口坐标空间可能和屏幕方向差了 90°或 180°，直接拿屏幕位移加 frame.origin
+// 就会出现「往上拖反而往下走、往左拖反而往右走」。这里用两个单位向量换算，方向和旋转都自动对齐。
+- (CGPoint)windowDeltaForScreenDelta:(CGPoint)screenDelta {
+    if (!self.screen) return screenDelta;
+    CGPoint origin = [self convertPoint:CGPointZero fromCoordinateSpace:self.screen.coordinateSpace];
+    CGPoint unitX = [self convertPoint:CGPointMake(1.0, 0.0) fromCoordinateSpace:self.screen.coordinateSpace];
+    CGPoint unitY = [self convertPoint:CGPointMake(0.0, 1.0) fromCoordinateSpace:self.screen.coordinateSpace];
+    CGFloat ax = unitX.x - origin.x, ay = unitX.y - origin.y;
+    CGFloat bx = unitY.x - origin.x, by = unitY.y - origin.y;
+    return CGPointMake(screenDelta.x * ax + screenDelta.y * bx,
+                       screenDelta.x * ay + screenDelta.y * by);
+}
+
 - (void)handleMovePan:(UIPanGestureRecognizer *)gesture {
     CGPoint point = [self locationInReferenceSpace:gesture];
 
@@ -526,14 +508,12 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
         }
 
         case UIGestureRecognizerStateChanged: {
-            CGRect space = [self spaceBounds];
-            CGSize screen = space.size;
+            CGPoint delta = [self windowDeltaForScreenDelta:CGPointMake(point.x - self.panStartPoint.x,
+                                                                        point.y - self.panStartPoint.y)];
             CGRect frame = self.panStartFrame;
-            frame.origin.x += point.x - self.panStartPoint.x;
-            frame.origin.y += point.y - self.panStartPoint.y;
-            frame.origin.x = MAX(-frame.size.width + 70.0, MIN(frame.origin.x, screen.width - 70.0));
-            frame.origin.y = MAX(SFTopInset() - 6.0, MIN(frame.origin.y, screen.height - 70.0));
-            self.frame = frame;
+            frame.origin.x += delta.x;
+            frame.origin.y += delta.y;
+            self.frame = frame;   // 边界由 clampedFrame 统一夹，手指往哪拖卡片就往哪走
             break;
         }
 
@@ -555,7 +535,7 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     CGFloat rightGap = screen.width - CGRectGetMaxX(frame);
 
     if (MIN(leftGap, rightGap) < 40.0 && MIN(leftGap, rightGap) > 0.0) {
-        frame.origin.x = (leftGap < rightGap) ? 10.0 : screen.width - frame.size.width - 10.0;
+        frame.origin.x = (leftGap < rightGap) ? 8.0 : screen.width - frame.size.width - 8.0;
         [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionCurveEaseOut
                          animations:^{ self.frame = frame; } completion:nil];
     }
@@ -576,8 +556,11 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
         case UIGestureRecognizerStateChanged: {
             CGSize screen = [self spaceBounds].size;
             CGRect frame = self.panStartFrame;
-            CGFloat dx = point.x - self.panStartPoint.x;
-            CGFloat dy = point.y - self.panStartPoint.y;
+            CGPoint screenDelta = CGPointMake(point.x - self.panStartPoint.x,
+                                              point.y - self.panStartPoint.y);
+            CGPoint windowDelta = [self windowDeltaForScreenDelta:screenDelta];
+            CGFloat dx = windowDelta.x;
+            CGFloat dy = windowDelta.y;
             CGFloat perWidth = [self heightPerWidth];          // 高 / 宽
             CGFloat perWidthInverse = 1.0 / MAX(perWidth, 0.001); // 宽 / 高
 
