@@ -62,6 +62,8 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     if (!self) return nil;
 
     _appInfo = appInfo;
+    // 关掉系统自动旋转：窗口坐标空间固定为竖屏，小窗不会再跟着重力转
+    SFDisableWindowAutorotate(self);
     self.backgroundColor = [UIColor clearColor];
     self.windowLevel = SFWindowLevelBase;
     self.rootViewController = [[UIViewController alloc] init];
@@ -249,10 +251,13 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     return SFScreenBounds();
 }
 
-// 不跟随重力旋转：卡片永远是竖屏空间的正常形状，怎么拿手机都不转、
-// App 顶部永远朝灵动岛。旋转方案在真机上表现是「卡片一片黑 + 内容缩在中间」，已废弃。
+// 窗口本身不转（已关自动旋转），只有内容层按前台 App 的方向转：
+// 前台 App 竖屏 → 不转；前台 App 横屏 → 转 ±90°，卡片占地在竖屏空间里宽高互换。
 - (BOOL)needsRotation {
-    return NO;
+    CGRect space = [self spaceBounds];
+    if (space.size.width > space.size.height) return NO;   // 空间本身就是横的
+    CGFloat angle = SFContentRotationAngle();
+    return fabs(angle) > 0.01;
 }
 
 // App 实际渲染尺寸（内容视口）：转过 90° 时宽高互换

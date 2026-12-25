@@ -126,6 +126,7 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
 
     _appInfo = appInfo;
     _currentSize = initialSize;
+    SFDisableWindowAutorotate(self);
     self.windowLevel = SFWindowLevelBase + 60.0;
     self.backgroundColor = [UIColor clearColor];
     self.rootViewController = [[UIViewController alloc] init];

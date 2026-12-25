@@ -41,6 +41,7 @@
 @property (nonatomic) BOOL swipeTracking;
 @property (nonatomic) BOOL swipeVetoed;
 @property (nonatomic) BOOL lastLandscape;
+@property (nonatomic) CGFloat lastContentAngle;
 @end
 
 @interface SFWindowManager ()
@@ -190,13 +191,22 @@ static void SFURLTargetCallback(CFNotificationCenterRef center, void *observer,
     UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
     SFNoteDeviceOrientation(orientation);
 
-    // 小窗与里面的 App 都钉死在竖屏：转手机不重排、不旋转。
-    // 但 App 的场景会自己跟着重力改方向，所以这里每次方向变化都重新钉一次。
-    [SFSceneRegistry pinAllHostedScenesToPortrait];
-    SFFileLog(@"设备方向变化：%ld 场景空间=%.0fx%.0f（小窗保持竖屏，不跟随旋转）",
-              (long)orientation,
-              SFActiveWindowScene().coordinateSpace.bounds.size.width,
-              SFActiveWindowScene().coordinateSpace.bounds.size.height);
+    // 窗口自身不转（已关自动旋转）。只有「前台 App 的方向」变了才需要重排内容：
+    // 竖屏 → 不转；横屏 → 内容转 ±90°、占地在竖屏空间里宽高互换。
+    CGFloat angle = SFContentRotationAngle();
+    if (fabs(angle - self.lastContentAngle) < 0.01) return;
+    self.lastContentAngle = angle;
+
+    SFFileLog(@"方向变化：前台App=%ld 内容角=%.0f° 轴=%ld",
+                              (long)SFAppInterfaceOrientation(), angle * 180.0 / M_PI,
+                              (long)orientation);
+
+    for (NSString *bundleIdentifier in [self.openOrder copy]) {
+        SFFloatingWindow *window = self.windows[bundleIdentifier];
+        if (!window) continue;
+        [window relayoutForScreenRotation];
+    }
+    [[SFEdgeHandleWindow sharedHandle] applyPreferences];
 }
 
 // 加载成功横幅：只要 dylib 被 SpringBoard 加载，就会在桌面顶部闪一下。
