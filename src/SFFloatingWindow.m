@@ -283,6 +283,12 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     self.rotatedMode = [self needsRotation];
     self.rotationAngle = self.rotatedMode ? SFContentRotationAngle() : 0.0;
 
+    // 空间是横的（窗口跟着系统转了）：窗口坐标本来就是横的，卡片继续按竖比例摆，
+    // 宽度以「竖屏时的短边」为准，避免摊成一条又宽又矮的板子。
+    BOOL landscapeSpace = space.size.width > space.size.height;
+    CGFloat shortSide = MIN(space.size.width, space.size.height);
+    CGFloat longSide = MAX(space.size.width, space.size.height);
+
     CGSize foot = CGSizeZero;
     if (self.rotatedMode) {
         // 横屏：用户看到的那一维才是「宽度」。可见高度锁成手机宽度（短边），宽度按比例。
@@ -292,6 +298,15 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
                            MIN(visibleWidth, space.size.height - 20.0));
         // 空间里是转过的：宽高互换
         foot = CGSizeMake(floor(visibleHeight), floor(visibleWidth));
+    } else if (landscapeSpace) {
+        CGFloat width = floor(shortSide * widthRatio);
+        CGFloat height = floor(width * (longSide / MAX(shortSide, 1.0)));
+        if (height > space.size.height - 40.0) {
+            CGFloat k = (space.size.height - 40.0) / MAX(height, 1.0);
+            width = floor(width * k);
+            height = floor(height * k);
+        }
+        foot = CGSizeMake(MAX(SFWindowMinWidth, width), height);
     } else {
         CGSize visual = [self visualSize];
         CGFloat width  = floor(visual.width * widthRatio);
@@ -813,7 +828,38 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         self.transform = CGAffineTransformIdentity;
     } completion:nil];
 
+    SFFileLog(@"present %@ frame=%@", self.appInfo.bundleIdentifier, NSStringFromCGRect(self.frame));
+    [self verifyVisibleAfterPresent];
     [self startScene];
+}
+
+// 自检：显示后 0.7 秒还没在屏上（被藏起来 / 尺寸为零 / 跑到屏外），强制救回来一次。
+- (void)verifyVisibleAfterPresent {
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || self.minimized) return;
+
+        CGRect space = [self spaceBounds];
+        CGRect visible = CGRectMake(0, 0, space.size.width, space.size.height);
+        BOOL onScreen = !self.hidden && self.alpha > 0.05 &&
+                        self.frame.size.width > 40.0 && self.frame.size.height > 40.0 &&
+                        CGRectIntersectsRect(self.frame, visible);
+        if (onScreen) return;
+
+        SFFileLog(@"自检：%@ 没上屏（hidden=%d alpha=%.2f frame=%@ space=%@），强制显示",
+                  self.appInfo.bundleIdentifier, self.hidden, self.alpha,
+                  NSStringFromCGRect(self.frame), NSStringFromCGRect(space));
+        self.hidden = NO;
+        self.alpha = 1.0;
+        self.transform = CGAffineTransformIdentity;
+        [self resetFrame];
+        [self layoutChrome];
+        if ([self respondsToSelector:NSSelectorFromString(@"makeKeyAndVisible")]) {
+            [self makeKeyAndVisible];
+        }
+    });
 }
 
 - (void)startScene {

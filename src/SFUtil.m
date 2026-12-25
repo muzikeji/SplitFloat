@@ -1,5 +1,6 @@
 #import "SFUtil.h"
 #import "SFDiagnostics.h"
+#import "SFPreferences.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -209,6 +210,12 @@ void SFDisableWindowAutorotate(UIWindow *window) {
 
     UIWindow *target = window;
     dispatch_async(dispatch_get_main_queue(), ^{
+        // 默认关：这个私有方法在真机上疑似会让窗口/SpringBoard 出问题，
+        // 只有设置里显式勾上「锁定窗口不跟随旋转」才调，便于对比排错。
+        if (![SFPreferences boolForKey:@"SFLockWindowRotation" fallback:NO]) {
+            SFFileLog(@"关自动旋转：开关未打开，跳过 %@", NSStringFromClass([target class]));
+            return;
+        }
         SEL selector = NSSelectorFromString(@"setAutorotates:forceUpdateInterfaceOrientation:");
         if (![target respondsToSelector:selector]) {
             SFFileLog(@"关自动旋转：%@ 没有 setAutorotates，跳过", NSStringFromClass([target class]));

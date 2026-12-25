@@ -18,7 +18,7 @@
 #define SFAccent      [UIColor colorWithRed:1.00 green:0.36 blue:0.55 alpha:1.0]
 #define SFAccent2     [UIColor colorWithRed:0.63 green:0.36 blue:0.90 alpha:1.0]
 
-static NSString *const kSFVersion = @"5.4.0";
+static NSString *const kSFVersion = @"5.5.0";
 
 // 面板追踪日志：设置进程崩掉时崩溃报告经常落不了盘，这里把每一步立刻写文件，
 // 事后看最后一行就知道停在哪一步。路径 /var/mobile/Library/Caches/MuziSplit-prefs.log
@@ -274,6 +274,7 @@ static NSArray *SFGroupMeta(void) {
         [specs addObject:[self sw:@"图标长按「悬浮启动」" key:@"SFEnableIconMenu" def:YES icon:@"sf_hand.png"]];
         [specs addObject:[self sw:@"URL Schemes 唤起也走浮窗" key:@"SFURLSchemeFloating" def:YES icon:@"sf_link.png"]];
         [specs addObject:[self sw:@"搜索框点不动时自动回桌面调键盘" key:@"SFPickerAutoHomeForKeyboard" def:YES icon:@"sf_link.png"]];
+        [specs addObject:[self sw:@"锁定窗口不跟随旋转（实验）" key:@"SFLockWindowRotation" def:NO icon:@"sf_window.png"]];
         [specs addObject:[self sw:@"注销后显示「已加载」横幅" key:@"SFShowLoadBanner" def:NO icon:@"sf_link.png"]];
         [specs addObject:[self info:@"关于唤出" text:@"「URL Schemes 唤起也走浮窗」：别的 App 里点链接跳到微信 / 淘宝这类，不再全屏打开，而是直接开成小窗。\n\n「搜索框点不动时自动回桌面调键盘」：面板里点搜索框如果等不到系统键盘（前台 App 占着键盘），会把那个 App 挂起一下、把键盘让出来。\n\n把手可以上下拖动换位置；贴左边还是贴右边由上面「把手贴哪一边」决定，横屏翻过来也始终贴边，不会跟着重力转到屏幕中间；往屏幕里面一划直接打开 App 面板。"]];
 
@@ -309,6 +310,7 @@ static NSArray *SFGroupMeta(void) {
         [specs addObject:[self group:@"关于 MuziSplit"
                               footer:[NSString stringWithFormat:@"版本 %@\n设置文件：%@\n日志：/var/mobile/Library/Caches/SplitFloat.log",
                                       kSFVersion, SFPrimaryPath()]]];
+        [specs addObject:[self button:@"查看运行日志" action:@selector(showLogs:) icon:@"sf_info.png"]];
         [specs addObject:[self button:@"恢复默认值" action:@selector(resetSettings:) icon:@"sf_info.png"]];
         [specs addObject:[self button:@"注销 SpringBoard" action:@selector(respringDevice:) icon:@"sf_info.png"]];
 
@@ -321,6 +323,41 @@ static NSArray *SFGroupMeta(void) {
     }
     return _specifiers;
 }
+
+
+#pragma mark - 运行日志
+
+@interface SFLogViewController : UIViewController
+@property (nonatomic, copy) NSString *logText;
+@end
+
+@implementation SFLogViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"运行日志";
+    if ([self.view respondsToSelector:@selector(setBackgroundColor:)]) {
+        self.view.backgroundColor = [UIColor systemBackgroundColor];
+    }
+    UITextView *textView = [[UITextView alloc] initWithFrame:self.view.bounds];
+    textView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    textView.editable = NO;
+    textView.alwaysBounceVertical = YES;
+    textView.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];
+    textView.text = self.logText.length ? self.logText : @"日志还是空的。";
+    [self.view addSubview:textView];
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithTitle:@"复制"
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(copyLog)];
+}
+
+- (void)copyLog {
+    [UIPasteboard generalPasteboard].string = self.logText ?: @"";
+}
+
+@end
 
 #pragma mark - 渐变 Hero
 
@@ -394,7 +431,7 @@ static NSArray *SFGroupMeta(void) {
 }
 
 - (void)viewDidLoad {
-    SFBreadcrumb(@"vdl:enter 5.4.0");
+    SFBreadcrumb(@"vdl:enter 5.5.0");
     [super viewDidLoad];
     SFBreadcrumb(@"vdl:super-done");
     UITableView *tv = nil;
@@ -442,6 +479,46 @@ static NSArray *SFGroupMeta(void) {
 }
 
 #pragma mark - 动作
+
+
+- (NSArray<NSString *> *)logFilePaths {
+    NSMutableArray *paths = [NSMutableArray arrayWithObject:@"/var/mobile/Library/Caches/SplitFloat.log"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *base = @"/var/containers/Bundle/Application";
+    for (NSString *name in [fm contentsOfDirectoryAtPath:base error:NULL]) {
+        if (![name hasPrefix:@".jbroot"]) continue;
+        NSString *path = [NSString stringWithFormat:@"%@/%@/var/mobile/Library/Caches/SplitFloat.log", base, name];
+        if (![paths containsObject:path]) [paths addObject:path];
+    }
+    return paths;
+}
+
+- (void)showLogs:(id)sender {
+    NSMutableString *text = [NSMutableString string];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *path in [self logFilePaths]) {
+        if (![fm fileExistsAtPath:path]) continue;
+        NSData *data = [NSData dataWithContentsOfFile:path];
+        if (data.length == 0) continue;
+        NSUInteger limit = 80 * 1024;
+        if (data.length > limit) data = [data subdataWithRange:NSMakeRange(data.length - limit, limit)];
+        NSString *chunk = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        if (chunk.length == 0) continue;
+        [text appendFormat:@"===== %@ =====\n%@\n", path, chunk];
+    }
+    if (text.length == 0) {
+        [text appendString:@"没找到日志文件。说明插件在 SpringBoard 里没有被加载（或者日志被清理了）。\n路径：/var/mobile/Library/Caches/SplitFloat.log"];
+    }
+
+    SFLogViewController *controller = [[SFLogViewController alloc] init];
+    controller.logText = text;
+    if (self.navigationController) {
+        [self.navigationController pushViewController:controller animated:YES];
+    } else {
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:controller];
+        [self presentViewController:nav animated:YES completion:nil];
+    }
+}
 
 - (void)resetSettings:(id)sender {
     NSFileManager *fm = [NSFileManager defaultManager];

@@ -42,6 +42,7 @@
 @property (nonatomic) BOOL swipeVetoed;
 @property (nonatomic) BOOL lastLandscape;
 @property (nonatomic) CGFloat lastContentAngle;
+- (void)openAppInfoUnsafe:(SFAppInfo *)info;
 @end
 
 @interface SFWindowManager ()
@@ -504,6 +505,7 @@ static void SFURLTargetCallback(CFNotificationCenterRef center, void *observer,
 }
 
 - (void)handleSummonGesture:(UITapGestureRecognizer *)gesture {
+    SFFileLog(@"多指双击唤起（%lu 指）", (unsigned long)gesture.numberOfTouches);
     if (gesture.state == UIGestureRecognizerStateRecognized) {
         [self summonAppPicker];
     }
@@ -705,6 +707,16 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 }
 
 - (void)openAppInfo:(SFAppInfo *)info {
+    if (info.bundleIdentifier.length == 0) return;
+    SFFileLog(@"呼出请求：%@", info.bundleIdentifier);
+    @try {
+        [self openAppInfoUnsafe:info];
+    } @catch (NSException *e) {
+        SFFileLog(@"打开小窗异常 %@：%@ (stack=%@)", e.name, e.reason, [e callStackSymbols]);
+    }
+}
+
+- (void)openAppInfoUnsafe:(SFAppInfo *)info {
     if (info.bundleIdentifier.length == 0) return;
     NSString *bundleIdentifier = info.bundleIdentifier;
 
