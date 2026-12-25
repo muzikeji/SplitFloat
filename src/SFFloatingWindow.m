@@ -54,7 +54,8 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
 #pragma mark - 构造
 
 - (instancetype)initWithAppInfo:(SFAppInfo *)appInfo {
-    UIWindowScene *windowScene = SFActiveWindowScene();
+    // 固定挂在桌面那一层的场景上：不要用「前台场景」，前台是横屏 App 时会把小窗带偏
+    UIWindowScene *windowScene = SFSpringBoardWindowScene();
     if (windowScene) {
         self = [super initWithWindowScene:windowScene];
     } else {
@@ -388,7 +389,7 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
 // 窗口所在坐标空间 ↔ 真实屏幕坐标空间。两者可能差 90°/180°
 // （SpringBoard 的场景空间会跟着方向转，卡片却应该始终贴在看得见的屏幕上）。
 - (id<UICoordinateSpace>)sceneSpace {
-    UIWindowScene *scene = self.windowScene ?: SFActiveWindowScene();
+    UIWindowScene *scene = self.windowScene ?: SFSpringBoardWindowScene();
     return scene.coordinateSpace ?: self.screen.coordinateSpace;
 }
 

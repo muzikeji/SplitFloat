@@ -196,10 +196,14 @@ static void SFURLTargetCallback(CFNotificationCenterRef center, void *observer,
 
     // 方向一变：先把小窗挂到「当前前台那个场景」上（场景就是看得见的屏幕方向），
     // 再重新摆一次 —— 这样横屏时窗口空间本身就是横的，不会出现「卡片躺着 + 一半在屏幕外」。
-    UIWindowScene *scene = SFActiveWindowScene();
+    UIWindowScene *scene = SFSpringBoardWindowScene();
     for (SFFloatingWindow *window in self.windows.allValues) {
+        // 只把它保持在桌面场景里；已经是桌面场景就不动，避免场景切换带来的抖动
         if (scene && window.windowScene != scene) {
-            @try { window.windowScene = scene; } @catch (NSException *e) {}
+            @try {
+                window.windowScene = scene;
+                SFFileLog(@"%@ 重新挂到桌面场景", window.appInfo.bundleIdentifier);
+            } @catch (NSException *e) {}
         }
         [window relayoutForScreenRotation];
     }

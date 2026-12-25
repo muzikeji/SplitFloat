@@ -231,3 +231,46 @@ CGFloat SFTopInset(void) {
     if (reference && reference.safeAreaInsets.top > 0) return reference.safeAreaInsets.top;
     return 47.0;
 }
+
+// 小窗只挂在 SpringBoard 自己的窗口场景上：桌面这一层永远和用户看到的一致，
+// 不会因为前台是个横屏 App 就把小窗塞进那个被转过的场景里（那就是「卡片躺着 + 一半在屏幕外」的根因）。
+UIWindowScene *SFSpringBoardWindowScene(void) {
+    UIApplication *app = [UIApplication sharedApplication];
+
+    UIWindow *keyWindow = nil;
+    SEL keySelector = NSSelectorFromString(@"_applicationKeyWindow");
+    if ([(id)[UIWindow class] respondsToSelector:keySelector]) {
+        keyWindow = ((id (*)(id, SEL))objc_msgSend)((id)[UIWindow class], keySelector);
+    }
+
+    SEL legacyWindows = NSSelectorFromString(@"windows");
+    NSArray *windows = nil;
+    if ([app respondsToSelector:legacyWindows]) {
+        id result = ((id (*)(id, SEL))objc_msgSend)(app, legacyWindows);
+        if ([result isKindOfClass:[NSArray class]]) windows = result;
+    }
+
+    if (windows.count) {
+        // 桌面那一层的窗口层级最低、而且没隐藏：优先用它所在的场景
+        UIWindow *best = nil;
+        CGFloat lowest = CGFLOAT_MAX;
+        Class floatingCls = NSClassFromString(@"SFFloatingWindow");
+        Class handleCls   = NSClassFromString(@"SFEdgeHandleWindow");
+        for (id candidate in windows) {
+            if (![candidate isKindOfClass:[UIWindow class]]) continue;
+            UIWindow *window = (UIWindow *)candidate;
+            if (window.hidden || window.alpha < 0.01) continue;
+            if (floatingCls && [window isKindOfClass:floatingCls]) continue;
+            if (handleCls && [window isKindOfClass:handleCls]) continue;
+            if (!window.windowScene) continue;
+            if (window.windowLevel < lowest) {
+                lowest = window.windowLevel;
+                best = window;
+            }
+        }
+        if (best.windowScene) return best.windowScene;
+    }
+
+    if (keyWindow.windowScene) return keyWindow.windowScene;
+    return SFActiveWindowScene();
+}
