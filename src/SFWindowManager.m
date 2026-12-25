@@ -187,16 +187,12 @@ static void SFURLTargetCallback(CFNotificationCenterRef center, void *observer,
 // 手机横过来（横屏游戏）时长边在横向：小窗要跟着变横卡片，里面的 App 画面也要按横向尺寸重排，
 // 否则卡片还是竖条、App 画面按竖屏渲染，手势坐标也被旋转过的窗口带偏。
 - (void)handleDeviceOrientationChange:(NSNotification *)note {
-    UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
-    SFNoteDeviceOrientation(orientation);
+    SFNoteDeviceOrientation([UIDevice currentDevice].orientation);
 
-    // 小窗与里面的 App 都钉死在竖屏：转手机不重排、不旋转。
-    // 但 App 的场景会自己跟着重力改方向，所以这里每次方向变化都重新钉一次。
-    [SFSceneRegistry pinAllHostedScenesToPortrait];
-    SFFileLog(@"设备方向变化：%ld 场景空间=%.0fx%.0f（小窗保持竖屏，不跟随旋转）",
-              (long)orientation,
-              SFActiveWindowScene().coordinateSpace.bounds.size.width,
-              SFActiveWindowScene().coordinateSpace.bounds.size.height);
+    // 不跟随重力旋转：卡片永远留在原处，转手机也不动它。
+    // （以前这里会 relayoutForScreenRotation，用户反馈横屏直接变黑卡，故去掉。）
+    SFFileLog(@"设备方向变化：%ld（小窗不跟随旋转，保持原位）",
+              (long)[UIDevice currentDevice].orientation);
 }
 
 // 加载成功横幅：只要 dylib 被 SpringBoard 加载，就会在桌面顶部闪一下。

@@ -19,11 +19,6 @@
 + (NSString *)layerStorageDescriptionForScene:(id)scene;
 
 + (void)setScene:(id)scene foreground:(BOOL)foreground;
-/// 把某个 App 的场景方向钉死在竖屏：不然手机一转，小窗里的 App 自己会跟着重力转头
-/// （用户反馈的「跟随重力旋转」就是这个）。必须在每次推前台设置后再钉一次。
-+ (void)pinSceneToPortrait:(id)scene;
-/// 把所有在管的 App 场景重新钉成竖屏（转手机时调用）
-+ (void)pinAllHostedScenesToPortrait;
 // 相机专用：除了前台标记，还要把 deactivationReasons 清零并重推一次设置，
 // 否则 AVCaptureSession 会判定「App 不在前台」直接失败（界面正常、画面全黑）
 + (void)wakeCameraForBundleIdentifier:(NSString *)bundleIdentifier;
