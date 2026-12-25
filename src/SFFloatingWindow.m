@@ -62,8 +62,6 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     if (!self) return nil;
 
     _appInfo = appInfo;
-    // 关掉系统自动旋转：窗口坐标空间固定为竖屏，小窗不会再跟着重力转
-    SFDisableWindowAutorotate(self);
     self.backgroundColor = [UIColor clearColor];
     self.windowLevel = SFWindowLevelBase;
     self.rootViewController = [[UIViewController alloc] init];
@@ -251,14 +249,10 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     return SFScreenBounds();
 }
 
-// 窗口本身不转（已关自动旋转），只有内容层按「手机怎么拿」摆正：
-// 手机竖着 → 不转（顶部朝灵动岛）；手机横着 → 转 ±90°（顶部朝远端宽边），
-// 卡片占地在竖屏空间里宽高互换，内容仍按竖屏排版，不会再出现黑卡/缩在中间。
+// 不跟随重力旋转：卡片永远是竖屏空间的正常形状，怎么拿手机都不转、
+// App 顶部永远朝灵动岛。旋转方案在真机上表现是「卡片一片黑 + 内容缩在中间」，已废弃。
 - (BOOL)needsRotation {
-    CGRect space = [self spaceBounds];
-    if (space.size.width > space.size.height) return NO;   // 空间本身就是横的
-    CGFloat angle = SFContentRotationAngle();
-    return fabs(angle) > 0.01;
+    return NO;
 }
 
 // App 实际渲染尺寸（内容视口）：转过 90° 时宽高互换
@@ -283,12 +277,6 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     self.rotatedMode = [self needsRotation];
     self.rotationAngle = self.rotatedMode ? SFContentRotationAngle() : 0.0;
 
-    // 空间是横的（窗口跟着系统转了）：窗口坐标本来就是横的，卡片继续按竖比例摆，
-    // 宽度以「竖屏时的短边」为准，避免摊成一条又宽又矮的板子。
-    BOOL landscapeSpace = space.size.width > space.size.height;
-    CGFloat shortSide = MIN(space.size.width, space.size.height);
-    CGFloat longSide = MAX(space.size.width, space.size.height);
-
     CGSize foot = CGSizeZero;
     if (self.rotatedMode) {
         // 横屏：用户看到的那一维才是「宽度」。可见高度锁成手机宽度（短边），宽度按比例。
@@ -298,15 +286,6 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
                            MIN(visibleWidth, space.size.height - 20.0));
         // 空间里是转过的：宽高互换
         foot = CGSizeMake(floor(visibleHeight), floor(visibleWidth));
-    } else if (landscapeSpace) {
-        CGFloat width = floor(shortSide * widthRatio);
-        CGFloat height = floor(width * (longSide / MAX(shortSide, 1.0)));
-        if (height > space.size.height - 40.0) {
-            CGFloat k = (space.size.height - 40.0) / MAX(height, 1.0);
-            width = floor(width * k);
-            height = floor(height * k);
-        }
-        foot = CGSizeMake(MAX(SFWindowMinWidth, width), height);
     } else {
         CGSize visual = [self visualSize];
         CGFloat width  = floor(visual.width * widthRatio);
@@ -338,32 +317,8 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     originX = MIN(MAX(12.0, originX), space.size.width - foot.width - 12.0);
     originY = MIN(MAX(12.0, originY), space.size.height - foot.height - 12.0);
 
-    CGRect target = CGRectMake(originX, originY, foot.width, foot.height);
-
-    // 兜底：算出个不合理的盒子（空/比屏幕还大/完全在屏外）就退回竖屏默认卡片，
-    // 宁可是普通的竖卡片，也不能出现「点了没反应」。
-    CGRect visible = CGRectMake(0, 0, space.size.width, space.size.height);
-    BOOL sane = target.size.width > 40.0 && target.size.height > 40.0 &&
-                target.size.width <= space.size.width && target.size.height <= space.size.height &&
-                CGRectIntersectsRect(target, visible);
-    if (!sane) {
-        CGFloat width = floor(space.size.width * 0.62);
-        CGFloat height = floor(width * 2.0);
-        if (height > space.size.height - 120.0) {
-            height = MAX(SFWindowMinHeight, space.size.height - 120.0);
-        }
-        width = MAX(SFWindowMinWidth, width);
-        target = CGRectMake(space.size.width - width - 12.0, SFTopInset() + 14.0, width, height);
-        SFFileLog(@"几何兜底：%@ space=%@ 原=%@ 改成竖卡片", self.appInfo.bundleIdentifier,
-                  NSStringFromCGSize(space.size), NSStringFromCGSize(foot));
-    }
-
     self.transform = CGAffineTransformIdentity;
-    self.frame = target;
-    SFFileLog(@"排版 %@ 旋转=%@ 角=%.0f° space=%@ frame=%@",
-              self.appInfo.bundleIdentifier, self.rotatedMode ? @"是" : @"否",
-              self.rotationAngle * 180.0 / M_PI, NSStringFromCGSize(space.size),
-              NSStringFromCGRect(target));
+    self.frame = CGRectMake(originX, originY, foot.width, foot.height);
 }
 
 // App 画面按整屏尺寸渲染。卡片比例和屏幕一致时，等比缩放刚好铺满，没有任何黑边。
@@ -819,7 +774,6 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         return;
     }
     self.started = YES;
-    if (self.frame.size.width < 40.0 || self.frame.size.height < 40.0) [self resetFrame];
     self.hidden = NO;
     self.alpha = 0.0;
     self.transform = CGAffineTransformMakeScale(0.94, 0.94);
@@ -828,38 +782,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         self.transform = CGAffineTransformIdentity;
     } completion:nil];
 
-    SFFileLog(@"present %@ frame=%@", self.appInfo.bundleIdentifier, NSStringFromCGRect(self.frame));
-    [self verifyVisibleAfterPresent];
     [self startScene];
-}
-
-// 自检：显示后 0.7 秒还没在屏上（被藏起来 / 尺寸为零 / 跑到屏外），强制救回来一次。
-- (void)verifyVisibleAfterPresent {
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self || self.minimized) return;
-
-        CGRect space = [self spaceBounds];
-        CGRect visible = CGRectMake(0, 0, space.size.width, space.size.height);
-        BOOL onScreen = !self.hidden && self.alpha > 0.05 &&
-                        self.frame.size.width > 40.0 && self.frame.size.height > 40.0 &&
-                        CGRectIntersectsRect(self.frame, visible);
-        if (onScreen) return;
-
-        SFFileLog(@"自检：%@ 没上屏（hidden=%d alpha=%.2f frame=%@ space=%@），强制显示",
-                  self.appInfo.bundleIdentifier, self.hidden, self.alpha,
-                  NSStringFromCGRect(self.frame), NSStringFromCGRect(space));
-        self.hidden = NO;
-        self.alpha = 1.0;
-        self.transform = CGAffineTransformIdentity;
-        [self resetFrame];
-        [self layoutChrome];
-        if ([self respondsToSelector:NSSelectorFromString(@"makeKeyAndVisible")]) {
-            [self makeKeyAndVisible];
-        }
-    });
 }
 
 - (void)startScene {

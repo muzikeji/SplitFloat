@@ -14,8 +14,6 @@ extern "C" {
 void SFFileLog(NSString *format, ...);
 /// 每次 SpringBoard 启动写一次心跳文件（含时间戳），用于确认 tweak 到底有没有加载
 void SFWriteHeartbeat(void);
-/// 装一个自检应答：设置面板发 Darwin 通知过来时，回写一份运行状态到日志
-void SFInstallSelfCheckResponder(void);
 #ifdef __cplusplus
 }
 #endif

@@ -39,7 +39,6 @@
         } else {
             window = [[SFExternalLayerWindow alloc] initWithFrame:SFScreenBounds()];
         }
-        SFDisableWindowAutorotate(window);
         window.frame = SFScreenBounds();
         window.windowLevel = SFWindowLevelExternalLayer;
         window.backgroundColor = [UIColor clearColor];

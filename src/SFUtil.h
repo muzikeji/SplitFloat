@@ -27,10 +27,6 @@ CGRect  SFScreenBounds(void);
 BOOL    SFDeviceIsLandscape(void);
 /// 横屏时把内容转多少度才能让用户「正着看」。0 = 不用转
 CGFloat SFContentRotationAngle(void);
-/// 前台 App 的界面方向（MUPill 同源取法）
-UIInterfaceOrientation SFAppInterfaceOrientation(void);
-/// 关闭窗口的系统自动旋转：窗口坐标空间固定，不跟重力转
-void    SFDisableWindowAutorotate(UIWindow *window);
 /// 记录最后一次有效的设备方向（Unknown 时用它兜底）
 void    SFNoteDeviceOrientation(UIDeviceOrientation orientation);
 /// 方向判定现场（写日志用）

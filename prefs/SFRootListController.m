@@ -18,7 +18,7 @@
 #define SFAccent      [UIColor colorWithRed:1.00 green:0.36 blue:0.55 alpha:1.0]
 #define SFAccent2     [UIColor colorWithRed:0.63 green:0.36 blue:0.90 alpha:1.0]
 
-static NSString *const kSFVersion = @"5.5.3";
+static NSString *const kSFVersion = @"5.6.0";
 
 // 面板追踪日志：设置进程崩掉时崩溃报告经常落不了盘，这里把每一步立刻写文件，
 // 事后看最后一行就知道停在哪一步。路径 /var/mobile/Library/Caches/MuziSplit-prefs.log
@@ -52,11 +52,6 @@ static void SFBreadcrumb(NSString *fmt, ...) {
     NSString *line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], msg];
     [[old stringByAppendingString:line] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 }
-
-@interface SFLogViewController : UIViewController
-@property (nonatomic, copy) NSString *logText;
-@end
-
 
 @interface PSSpecifier (SFSegment)
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
@@ -279,7 +274,6 @@ static NSArray *SFGroupMeta(void) {
         [specs addObject:[self sw:@"图标长按「悬浮启动」" key:@"SFEnableIconMenu" def:YES icon:@"sf_hand.png"]];
         [specs addObject:[self sw:@"URL Schemes 唤起也走浮窗" key:@"SFURLSchemeFloating" def:YES icon:@"sf_link.png"]];
         [specs addObject:[self sw:@"搜索框点不动时自动回桌面调键盘" key:@"SFPickerAutoHomeForKeyboard" def:YES icon:@"sf_link.png"]];
-        [specs addObject:[self sw:@"锁定窗口不跟随旋转（实验）" key:@"SFLockWindowRotation" def:NO icon:@"sf_window.png"]];
         [specs addObject:[self sw:@"注销后显示「已加载」横幅" key:@"SFShowLoadBanner" def:NO icon:@"sf_link.png"]];
         [specs addObject:[self info:@"关于唤出" text:@"「URL Schemes 唤起也走浮窗」：别的 App 里点链接跳到微信 / 淘宝这类，不再全屏打开，而是直接开成小窗。\n\n「搜索框点不动时自动回桌面调键盘」：面板里点搜索框如果等不到系统键盘（前台 App 占着键盘），会把那个 App 挂起一下、把键盘让出来。\n\n把手可以上下拖动换位置；贴左边还是贴右边由上面「把手贴哪一边」决定，横屏翻过来也始终贴边，不会跟着重力转到屏幕中间；往屏幕里面一划直接打开 App 面板。"]];
 
@@ -315,8 +309,6 @@ static NSArray *SFGroupMeta(void) {
         [specs addObject:[self group:@"关于 MuziSplit"
                               footer:[NSString stringWithFormat:@"版本 %@\n设置文件：%@\n日志：/var/mobile/Library/Caches/SplitFloat.log",
                                       kSFVersion, SFPrimaryPath()]]];
-        [specs addObject:[self button:@"运行自检（判断插件是否在跑）" action:@selector(runSelfCheck:) icon:@"sf_info.png"]];
-        [specs addObject:[self button:@"查看运行日志" action:@selector(showLogs:) icon:@"sf_info.png"]];
         [specs addObject:[self button:@"恢复默认值" action:@selector(resetSettings:) icon:@"sf_info.png"]];
         [specs addObject:[self button:@"注销 SpringBoard" action:@selector(respringDevice:) icon:@"sf_info.png"]];
 
@@ -329,7 +321,6 @@ static NSArray *SFGroupMeta(void) {
     }
     return _specifiers;
 }
-
 
 #pragma mark - 渐变 Hero
 
@@ -403,7 +394,7 @@ static NSArray *SFGroupMeta(void) {
 }
 
 - (void)viewDidLoad {
-    SFBreadcrumb(@"vdl:enter 5.5.3");
+    SFBreadcrumb(@"vdl:enter 5.6.0");
     [super viewDidLoad];
     SFBreadcrumb(@"vdl:super-done");
     UITableView *tv = nil;
@@ -452,174 +443,6 @@ static NSArray *SFGroupMeta(void) {
 
 #pragma mark - 动作
 
-
-- (NSArray<NSString *> *)logFilePaths {
-    NSMutableArray *paths = [NSMutableArray arrayWithObject:@"/var/mobile/Library/Caches/SplitFloat.log"];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *base = @"/var/containers/Bundle/Application";
-    for (NSString *name in [fm contentsOfDirectoryAtPath:base error:NULL]) {
-        if (![name hasPrefix:@".jbroot"]) continue;
-        NSString *path = [NSString stringWithFormat:@"%@/%@/var/mobile/Library/Caches/SplitFloat.log", base, name];
-        if (![paths containsObject:path]) [paths addObject:path];
-    }
-    return paths;
-}
-
-- (void)showLogs:(id)sender {
-    NSMutableString *text = [NSMutableString string];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    for (NSString *path in [self logFilePaths]) {
-        if (![fm fileExistsAtPath:path]) continue;
-        NSData *data = [NSData dataWithContentsOfFile:path];
-        if (data.length == 0) continue;
-        NSUInteger limit = 80 * 1024;
-        if (data.length > limit) data = [data subdataWithRange:NSMakeRange(data.length - limit, limit)];
-        NSString *chunk = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        if (chunk.length == 0) continue;
-        [text appendFormat:@"===== %@ =====\n%@\n", path, chunk];
-    }
-    if (text.length == 0) {
-        [text appendString:@"没找到日志文件。说明插件在 SpringBoard 里没有被加载（或者日志被清理了）。\n路径：/var/mobile/Library/Caches/SplitFloat.log"];
-    }
-
-    SFLogViewController *controller = [[SFLogViewController alloc] init];
-    controller.logText = text;
-    if (self.navigationController) {
-        [self.navigationController pushViewController:controller animated:YES];
-    } else {
-        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:controller];
-        [self presentViewController:nav animated:YES completion:nil];
-    }
-}
-
-
-- (NSString *)logTail {
-    NSFileManager *fm = [NSFileManager defaultManager];
-    for (NSString *path in [self logFilePaths]) {
-        if (![fm fileExistsAtPath:path]) continue;
-        NSData *data = [NSData dataWithContentsOfFile:path];
-        if (data.length == 0) continue;
-        NSUInteger limit = 24 * 1024;
-        if (data.length > limit) data = [data subdataWithRange:NSMakeRange(data.length - limit, limit)];
-        NSString *chunk = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        if (chunk.length) return chunk;
-    }
-    return nil;
-}
-
-static NSMutableSet *gSFSelfCheckHits = nil;
-
-static void SFSelfCheckObserver(CFNotificationCenterRef center, void *observer,
-                                CFNotificationName name, const void *object,
-                                CFDictionaryRef userInfo) {
-    NSString *identifier = (__bridge NSString *)name;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (!gSFSelfCheckHits) gSFSelfCheckHits = [NSMutableSet set];
-        if (identifier.length) [gSFSelfCheckHits addObject:identifier];
-    });
-}
-
-- (NSArray<NSString *> *)dylibReport {
-    NSMutableArray *lines = [NSMutableArray array];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSMutableArray *candidates = [NSMutableArray arrayWithObjects:
-        @"/Library/MobileSubstrate/DynamicLibraries/SplitFloat.dylib",
-        @"/var/jb/Library/MobileSubstrate/DynamicLibraries/SplitFloat.dylib", nil];
-    NSString *base = @"/var/containers/Bundle/Application";
-    for (NSString *name in [fm contentsOfDirectoryAtPath:base error:NULL]) {
-        if (![name hasPrefix:@".jbroot"]) continue;
-        NSString *path = [NSString stringWithFormat:@"%@/%@/Library/MobileSubstrate/DynamicLibraries/SplitFloat.dylib", base, name];
-        if (![candidates containsObject:path]) [candidates addObject:path];
-    }
-    for (NSString *path in candidates) {
-        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:NULL];
-        if (!attrs) {
-            [lines addObject:[NSString stringWithFormat:@"✗ %@", path]];
-        } else {
-            NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
-            formatter.dateFormat = @"MM-dd HH:mm";
-            [lines addObject:[NSString stringWithFormat:@"✓ %@  %llu KB  %@", path,
-                              [attrs fileSize] / 1024,
-                              [formatter stringFromDate:[attrs fileModificationDate]]]];
-        }
-    }
-    return lines;
-}
-
-- (void)runSelfCheck:(id)sender {
-    if (!gSFSelfCheckHits) gSFSelfCheckHits = [NSMutableSet set];
-    [gSFSelfCheckHits removeAllObjects];
-
-    NSArray<NSString *> *names = @[@"com.muzikeji.splitfloat.selfcheck.alive",
-                                   @"com.muzikeji.splitfloat.selfcheck.a",
-                                   @"com.muzikeji.splitfloat.selfcheck.b",
-                                   @"com.muzikeji.splitfloat.selfcheck.c"];
-    CFNotificationCenterRef center = CFNotificationCenterGetDarwinNotifyCenter();
-    for (NSString *name in names) {
-        CFNotificationCenterAddObserver(center, NULL, SFSelfCheckObserver,
-                                        (__bridge CFStringRef)name, NULL,
-                                        CFNotificationSuspensionBehaviorDeliverImmediately);
-    }
-
-    CFNotificationCenterPostNotification(center,
-                                         CFSTR("com.muzikeji.splitfloat.selfcheck"),
-                                         NULL, NULL, true);
-
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.2 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        for (NSString *name in names) {
-            CFNotificationCenterRemoveObserver(center, NULL, (__bridge CFStringRef)name, NULL);
-        }
-
-        NSDictionary *state = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("SFSelfCheckState"),
-                                                                         CFSTR("com.muzikeji.splitfloat.prefs")));
-        BOOL prefsAlive = NO;
-        if ([state isKindOfClass:[NSDictionary class]]) {
-            NSTimeInterval stamp = [[state objectForKey:@"time"] doubleValue];
-            prefsAlive = ([[NSDate date] timeIntervalSince1970] - stamp) < 120.0;
-        }
-
-        NSMutableString *text = [NSMutableString string];
-        [text appendString:@"=== SpringBoard 回话 ===\n"];
-        if ([gSFSelfCheckHits containsObject:names[0]]) {
-            [text appendString:@"✓ 收到 alive：插件 dylib 在 SpringBoard 里加载并运行了。\n"];
-            if ([gSFSelfCheckHits containsObject:names[1]]) {
-                [text appendString:@"✓ 状态 a：已启动 + 把手在屏上（入口正常，问题在小窗构建）。\n"];
-            } else if ([gSFSelfCheckHits containsObject:names[2]]) {
-                [text appendString:@"⚠ 状态 b：已启动，但把手不在屏上（窗口没显示出来）。\n"];
-            } else if ([gSFSelfCheckHits containsObject:names[3]]) {
-                [text appendString:@"⚠ 状态 c：插件加载了，但 start 没跑起来（入口没安装）。\n"];
-            }
-        } else if (prefsAlive) {
-            [text appendString:@"✓ 通知没收到，但偏好里读到了刚写入的状态：插件在跑，通知通道被拦。\n"];
-            [text appendFormat:@"  started=%@ 把手=%@ 小窗=%@ 空间=%@\n",
-             [state objectForKey:@"started"], [state objectForKey:@"handle"],
-             [state objectForKey:@"windows"], [state objectForKey:@"space"]];
-        } else {
-            [text appendString:@"✗ 一条回话都没收到，偏好里也没有新状态：这个 dylib 没有被 SpringBoard 加载（或加载时崩了被跳过）。\n"];
-        }
-
-        [text appendString:@"\n=== 设备上的 dylib ===\n"];
-        [text appendString:[[self dylibReport] componentsJoinedByString:@"\n"]];
-
-        NSString *tail = [self logTail];
-        [text appendString:@"\n\n=== 最近日志 ===\n"];
-        [text appendString:tail.length ? tail : @"（没有日志文件：说明 SpringBoard 侧连写日志都没跑到，或写盘被拒）"];
-
-        SFLogViewController *controller = [[SFLogViewController alloc] init];
-        controller.logText = text;
-        if (self.navigationController) {
-            [self.navigationController pushViewController:controller animated:YES];
-        } else {
-            UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:controller];
-            [self presentViewController:nav animated:YES completion:nil];
-        }
-    });
-}
-
 - (void)resetSettings:(id)sender {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray *paths = [NSArray arrayWithObjects:SFPrimaryPath(), SF_SETTINGS_RELATIVE, nil];
@@ -631,37 +454,6 @@ static void SFSelfCheckObserver(CFNotificationCenterRef center, void *observer,
 
 - (void)respringDevice:(id)sender {
     SFRespring();
-}
-
-@end
-
-#pragma mark - 运行日志
-
-
-@implementation SFLogViewController
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title = @"运行日志";
-    if ([self.view respondsToSelector:@selector(setBackgroundColor:)]) {
-        self.view.backgroundColor = [UIColor systemBackgroundColor];
-    }
-    UITextView *textView = [[UITextView alloc] initWithFrame:self.view.bounds];
-    textView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    textView.editable = NO;
-    textView.alwaysBounceVertical = YES;
-    textView.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];
-    textView.text = self.logText.length ? self.logText : @"日志还是空的。";
-    [self.view addSubview:textView];
-    self.navigationItem.rightBarButtonItem =
-        [[UIBarButtonItem alloc] initWithTitle:@"复制"
-                                         style:UIBarButtonItemStylePlain
-                                        target:self
-                                        action:@selector(copyLog)];
-}
-
-- (void)copyLog {
-    [UIPasteboard generalPasteboard].string = self.logText ?: @"";
 }
 
 @end

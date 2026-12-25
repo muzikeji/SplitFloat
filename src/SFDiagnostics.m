@@ -4,8 +4,6 @@
 #import "SFPrivateAPI.h"
 #import "SFUtil.h"
 #import "SFConfig.h"
-#import "SFWindowManager.h"
-#import "SFEdgeHandleWindow.h"
 
 @interface SFDiagnostics ()
 @property (nonatomic, strong) NSMutableArray<NSString *> *buffer;
@@ -233,88 +231,3 @@ void SFWriteHeartbeat(void) {
 }
 
 @end
-
-#pragma mark - 自检应答
-
-// 复用 Darwin 通知当「跨进程回话」通道：设置面板发 ping，
-// SpringBoard 侧按自己的运行状态回不同的通知名。不依赖文件、不依赖日志能否写盘。
-static void SFPostDarwin(NSString *name) {
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                         (__bridge CFStringRef)name, NULL, NULL, true);
-}
-
-static void SFCheckNotifyCallback(CFNotificationCenterRef center, void *observer,
-                                  CFNotificationName name, const void *object,
-                                  CFDictionaryRef userInfo) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        @autoreleasepool {
-            // 1) 先回「我活着」：能收到这条，就证明 dylib 在 SpringBoard 里加载并跑了回调
-            SFPostDarwin(@"com.muzikeji.splitfloat.selfcheck.alive");
-
-            SFWindowManager *manager = [SFWindowManager sharedInstance];
-            BOOL started = [[manager valueForKey:@"started"] boolValue];
-            id windowsObject = [manager valueForKey:@"windows"];
-            NSUInteger windowCount = [windowsObject respondsToSelector:@selector(count)]
-                ? (NSUInteger)[windowsObject count] : 0;
-            BOOL handleVisible = [[SFEdgeHandleWindow sharedHandle] isVisibleOnScreen];
-
-            CGSize space = CGSizeZero;
-            @try {
-                for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-                    if (![scene isKindOfClass:[UIWindowScene class]]) continue;
-                    space = ((UIWindowScene *)scene).coordinateSpace.bounds.size;
-                    break;
-                }
-            } @catch (NSException *e) {
-            }
-
-            // 2) 再按状态回不同的名字
-            if (started && handleVisible) {
-                SFPostDarwin(@"com.muzikeji.splitfloat.selfcheck.a");
-            } else if (started) {
-                SFPostDarwin(@"com.muzikeji.splitfloat.selfcheck.b");
-            } else {
-                SFPostDarwin(@"com.muzikeji.splitfloat.selfcheck.c");
-            }
-
-            // 备用通道：把关态写进 CFPreferences，面板侧即使收不到通知也能读到
-            NSDictionary *state = @{@"time": @([[NSDate date] timeIntervalSince1970]),
-                                    @"started": @(started),
-                                    @"windows": @(windowCount),
-                                    @"handle": @(handleVisible),
-                                    @"space": NSStringFromCGSize(space)};
-            CFPreferencesSetAppValue(CFSTR("SFSelfCheckState"),
-                                     (__bridge CFPropertyListRef)state,
-                                     CFSTR("com.muzikeji.splitfloat.prefs"));
-            CFPreferencesAppSynchronize(CFSTR("com.muzikeji.splitfloat.prefs"));
-
-            SFFileLog(@"SELFCHECK started=%d 小窗=%lu 把手=%@ 空间=%.0fx%.0f 方向=%ld 角=%.0f°",
-                      started, (unsigned long)windowCount,
-                      handleVisible ? @"在屏上" : @"不在屏上",
-                      space.width, space.height,
-                      (long)[UIDevice currentDevice].orientation,
-                      SFContentRotationAngle() * 180.0 / M_PI);
-        }
-    });
-}
-
-void SFInstallSelfCheckResponder(void) {
-    static BOOL installed = NO;
-    if (installed) return;
-    installed = YES;
-    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
-                                    NULL,
-                                    SFCheckNotifyCallback,
-                                    CFSTR("com.muzikeji.splitfloat.selfcheck"),
-                                    NULL,
-                                    CFNotificationSuspensionBehaviorDeliverImmediately);
-    SFFileLog(@"自检应答已安装");
-}
-
-__attribute__((constructor)) static void SFDiagnosticsBootstrap(void) {
-    @autoreleasepool {
-        SFFileLog(@"===== dylib 已加载（constructor，进程=%@）=====",
-                  [[NSProcessInfo processInfo] processName]);
-        SFInstallSelfCheckResponder();
-    }
-}

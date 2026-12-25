@@ -94,7 +94,6 @@ static CGSize SFHandleSpaceSize(UIWindow *window) {
     }
     if (!self) return nil;
 
-    SFDisableWindowAutorotate(self);
     self.frame = frame;
     self.windowLevel = SFWindowLevelHandle;   // 高于小窗与选择器，避免被遮住
     self.backgroundColor = [UIColor clearColor];
