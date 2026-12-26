@@ -11,8 +11,6 @@ extern "C" {
 
 // 当前前台的 UIWindowScene（拿不到就返回任意一个）
 UIWindowScene *SFActiveWindowScene(void);
-// 只取桌面那一层的场景（SpringBoard 自己的窗口），小窗一律放这里
-UIWindowScene *SFSpringBoardWindowScene(void);
 // 键盘专用：必须是「前台且 key」的那个场景，否则输入框成了 first responder 键盘也不来
 UIWindowScene *SFKeyboardWindowScene(void);
 // SpringBoard 的窗口不在 connectedScenes 上，只能走老接口（用运行时调用避开 deprecated 报错）

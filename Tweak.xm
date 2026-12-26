@@ -188,13 +188,6 @@ static NSString *SFBundleIdentifierForIconView(SBIconView *iconView) {
     @try {
         if (settings && [SFSceneRegistry shouldKeepSceneForeground:self]) {
             id mutableSettings = [settings mutableCopy];
-            // 顺手把方向钉成竖屏：App 自己会因为转手机把方向改成横屏，
-            // 那样小窗里就会「跟随重力旋转」，用户明确不要这个行为。
-            SEL ioSelector = NSSelectorFromString(@"setInterfaceOrientation:");
-            if ([mutableSettings respondsToSelector:ioSelector]) {
-                ((void (*)(id, SEL, NSInteger))objc_msgSend)(mutableSettings, ioSelector,
-                                                             (NSInteger)UIInterfaceOrientationPortrait);
-            }
             if ([mutableSettings respondsToSelector:@selector(setForeground:)]) {
                 ((void (*)(id, SEL, BOOL))objc_msgSend)(mutableSettings, @selector(setForeground:), YES);
                 %orig(mutableSettings, context, completion);
@@ -203,27 +196,6 @@ static NSString *SFBundleIdentifierForIconView(SBIconView *iconView) {
         }
     } @catch (NSException *e) {
         SFFileLog(@"强制前台态异常: %@", e.reason);
-    }
-    %orig;
-}
-
-- (void)updateSettings:(id)settings withTransitionContext:(id)context {
-    @try {
-        if (settings && [SFSceneRegistry shouldKeepSceneForeground:self]) {
-            id mutableSettings = [settings mutableCopy];
-            SEL ioSelector = NSSelectorFromString(@"setInterfaceOrientation:");
-            if ([mutableSettings respondsToSelector:ioSelector]) {
-                ((void (*)(id, SEL, NSInteger))objc_msgSend)(mutableSettings, ioSelector,
-                                                             (NSInteger)UIInterfaceOrientationPortrait);
-            }
-            if ([mutableSettings respondsToSelector:@selector(setForeground:)]) {
-                ((void (*)(id, SEL, BOOL))objc_msgSend)(mutableSettings, @selector(setForeground:), YES);
-                %orig(mutableSettings, context);
-                return;
-            }
-        }
-    } @catch (NSException *e) {
-        SFFileLog(@"强制前台/竖屏异常: %@", e.reason);
     }
     %orig;
 }

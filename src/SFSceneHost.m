@@ -194,8 +194,6 @@ static BOOL SFViewTreeContainsCamera(UIView *view, NSInteger depth) {
 
     // 场景推进到前台态，App 才会继续渲染
     [SFSceneRegistry setScene:scene foreground:YES];
-    // 方向钉竖屏：小窗不跟随重力旋转
-    [SFSceneRegistry pinSceneToPortrait:scene];
 
     // ① 先走系统原生呈现通道：iOS 16 上 App 真正出画面用的就是这条，
     //    直接接管它比「等宿主图层建出来」快得多，也不用等 0.4s 兜底。
