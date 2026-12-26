@@ -16,7 +16,6 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
 @property (nonatomic, strong, readwrite) SFAppInfo *appInfo;
 @property (nonatomic, strong) SFSceneHost *sceneHost;
 
-@property (nonatomic, strong) UIView *canvas;      // 直接挂在窗口上的画布（不经过 rootViewController）
 @property (nonatomic, strong) UIView *cardView;
 @property (nonatomic, strong) UIView *sceneContainer;
 @property (nonatomic, strong) UIView *topStrip;
@@ -67,14 +66,8 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     _appInfo = appInfo;
     self.backgroundColor = [UIColor clearColor];
     self.windowLevel = SFWindowLevelBase;
-    // 关键：不要设 rootViewController。
-    // 带 rootViewController 的窗口，系统会按界面方向自动给 rootVC.view 套上旋转，
-    // 卡片就被多转了一次（横屏时躺着、坐标对不上、只能看见一半）。
-    // 直接往窗口里放一层画布，坐标就只由我们自己算。
-    _canvas = [[UIView alloc] initWithFrame:self.bounds];
-    _canvas.backgroundColor = [UIColor clearColor];
-    _canvas.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self addSubview:_canvas];
+    self.rootViewController = [[UIViewController alloc] init];
+    self.rootViewController.view.backgroundColor = [UIColor clearColor];
 
     [self buildChrome];
     [self resetFrame];
@@ -85,8 +78,9 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
 }
 
 - (void)buildChrome {
-    UIView *host = _canvas;
+    UIView *host = self.rootViewController.view;
 
+    // 手机横着但窗口坐标空间是竖的时，把这一层整体转 90°，卡片里的内容才是「横着」的
     _rotateHost = [[UIView alloc] initWithFrame:host.bounds];
     _rotateHost.backgroundColor = [UIColor clearColor];
     [host addSubview:_rotateHost];
@@ -316,16 +310,7 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
 }
 
 - (void)resetFrame {
-    CGRect spaceRect = [self spaceBounds];
-    CGSize space = spaceRect.size;
-    // 窗口铺满场景：这样卡片坐标 = 屏幕坐标，也不需要任何旋转补偿
-    if (fabs(self.bounds.size.width - space.width) > 1.0 ||
-        fabs(self.bounds.size.height - space.height) > 1.0) {
-        self.bounds = CGRectMake(0, 0, space.width, space.height);
-        _canvas.frame = self.bounds;
-        _rotateHost.bounds = _canvas.bounds;
-        _rotateHost.center = _canvas.center;
-    }
+    CGSize space = [self spaceBounds].size;
     if (space.width <= 1.0 || space.height <= 1.0) return;
 
     CGFloat widthRatio = [SFPreferences floatForKey:@"SFWindowWidthRatio" fallback:SFWindowWidthRatio];
@@ -1005,6 +990,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         self.windowScene = nil;
     } @catch (NSException *e) {
     }
+    self.rootViewController = nil;
     SFLog(@"小窗关闭 %@", self.appInfo.bundleIdentifier);
 }
 
