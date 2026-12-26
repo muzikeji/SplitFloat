@@ -49,6 +49,7 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
 
 @interface SFMinimizedIconWindow ()
 @property (nonatomic, strong, readwrite) SFAppInfo *appInfo;
+@property (nonatomic, strong) UIView *canvas;
 @property (nonatomic, strong) SFMinimizedTileView *tile;
 // 屏幕级镜像窗口：不绑 scene，理论上能压在任意前台 App 之上
 @property (nonatomic, strong) UIWindow *mirrorWindow;
@@ -128,14 +129,16 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
     _currentSize = initialSize;
     self.windowLevel = SFWindowLevelBase + 60.0;
     self.backgroundColor = [UIColor clearColor];
-    self.rootViewController = [[UIViewController alloc] init];
-    self.rootViewController.view.backgroundColor = [UIColor clearColor];
+    _canvas = [[UIView alloc] initWithFrame:self.bounds];
+    _canvas.backgroundColor = [UIColor clearColor];
+    _canvas.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self addSubview:_canvas];
 
     UIImage *icon = appInfo.icon ?: [SFAppInfo iconForBundleIdentifier:appInfo.bundleIdentifier];
 
     _tile = [[SFMinimizedTileView alloc] initWithFrame:CGRectMake(0, 0, initialSize, initialSize)];
     [_tile applyIcon:icon];
-    [self.rootViewController.view addSubview:_tile];
+    [_canvas addSubview:_tile];
 
     [self attachGesturesToTile:_tile];
 
@@ -167,13 +170,15 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
     UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, _currentSize, _currentSize)];
     window.windowLevel = SFWindowLevelBase + 70.0;
     window.backgroundColor = [UIColor clearColor];
-    window.rootViewController = [[UIViewController alloc] init];
-    window.rootViewController.view.backgroundColor = [UIColor clearColor];
+    UIView *mirrorCanvas = [[UIView alloc] initWithFrame:window.bounds];
+    mirrorCanvas.backgroundColor = [UIColor clearColor];
+    mirrorCanvas.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [window addSubview:mirrorCanvas];
 
     _mirrorTile = [[SFMinimizedTileView alloc] initWithFrame:CGRectMake(0, 0, _currentSize, _currentSize)];
     _mirrorTile.layer.shadowOpacity = 0.0; // 和主窗口重叠时不要叠加出更黑的阴影
     [_mirrorTile applyIcon:icon];
-    [window.rootViewController.view addSubview:_mirrorTile];
+    [mirrorCanvas addSubview:_mirrorTile];
     [self attachGesturesToTile:_mirrorTile];
 
     window.hidden = YES;

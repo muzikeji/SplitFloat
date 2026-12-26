@@ -6,6 +6,7 @@
 #import "SFDiagnostics.h"
 
 @interface SFEdgeHandleWindow ()
+@property (nonatomic, strong) UIView *canvas;   // 直接挂窗口的画布，避免系统按方向再转一次
 @property (nonatomic, strong) UIView *pill;
 @property (nonatomic) CGPoint panStartCenter;
 @property (nonatomic) CGPoint panStartPoint;
@@ -59,7 +60,7 @@ static CGSize SFHandleSpaceSize(UIWindow *window) {
 + (CGRect)pillScreenFrame {
     SFEdgeHandleWindow *handle = [SFEdgeHandleWindow sharedHandle];
     if (!handle || !handle.pill) return CGRectZero;
-    CGRect rect = [handle.rootViewController.view convertRect:handle.pill.bounds
+    CGRect rect = [handle.canvas convertRect:handle.pill.bounds
                                                      fromView:handle.pill];
     if (handle.screen) {
         rect = [handle convertRect:rect toCoordinateSpace:handle.screen.coordinateSpace];
@@ -98,8 +99,10 @@ static CGSize SFHandleSpaceSize(UIWindow *window) {
     self.windowLevel = SFWindowLevelHandle;   // 高于小窗与选择器，避免被遮住
     self.backgroundColor = [UIColor clearColor];
     self.onLeft = onLeft;
-    self.rootViewController = [[SFHandleRootViewController alloc] init];
-    self.rootViewController.view.backgroundColor = [UIColor clearColor];
+    _canvas = [[UIView alloc] initWithFrame:self.bounds];
+    _canvas.backgroundColor = [UIColor clearColor];
+    _canvas.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self addSubview:_canvas];
     self.hidden = YES;
 
     [self buildPill];
@@ -117,7 +120,7 @@ static CGSize SFHandleSpaceSize(UIWindow *window) {
     _pill.layer.borderWidth = 0.5;
     _pill.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
     _pill.userInteractionEnabled = NO;
-    [self.rootViewController.view addSubview:_pill];
+    [self.canvas addSubview:_pill];
 
     UIImageView *glyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:self.onLeft ? @"chevron.right" : @"chevron.left"]];
     glyph.tintColor = [UIColor colorWithWhite:1.0 alpha:0.75];
@@ -130,12 +133,12 @@ static CGSize SFHandleSpaceSize(UIWindow *window) {
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self
                                                                         action:@selector(handleTap:)];
     tap.cancelsTouchesInView = NO;
-    [self.rootViewController.view addGestureRecognizer:tap];
+    [self.canvas addGestureRecognizer:tap];
 
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self
                                                                          action:@selector(handlePan:)];
     pan.cancelsTouchesInView = NO;
-    [self.rootViewController.view addGestureRecognizer:pan];
+    [self.canvas addGestureRecognizer:pan];
 
     // 长按直接进设置：设置 App 里如果看不到条目，从这里也能改
     UILongPressGestureRecognizer *longPress =
@@ -143,7 +146,7 @@ static CGSize SFHandleSpaceSize(UIWindow *window) {
                                                       action:@selector(handleLongPress:)];
     longPress.minimumPressDuration = 0.5;
     longPress.cancelsTouchesInView = NO;
-    [self.rootViewController.view addGestureRecognizer:longPress];
+    [self.canvas addGestureRecognizer:longPress];
 }
 
 - (void)ensureAttachedToScene {

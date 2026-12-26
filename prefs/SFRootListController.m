@@ -18,7 +18,7 @@
 #define SFAccent      [UIColor colorWithRed:1.00 green:0.36 blue:0.55 alpha:1.0]
 #define SFAccent2     [UIColor colorWithRed:0.63 green:0.36 blue:0.90 alpha:1.0]
 
-static NSString *const kSFVersion = @"5.6.6";
+static NSString *const kSFVersion = @"5.6.7";
 
 // 面板追踪日志：设置进程崩掉时崩溃报告经常落不了盘，这里把每一步立刻写文件，
 // 事后看最后一行就知道停在哪一步。路径 /var/mobile/Library/Caches/MuziSplit-prefs.log
@@ -394,7 +394,7 @@ static NSArray *SFGroupMeta(void) {
 }
 
 - (void)viewDidLoad {
-    SFBreadcrumb(@"vdl:enter 5.6.6");
+    SFBreadcrumb(@"vdl:enter 5.6.7");
     [super viewDidLoad];
     SFBreadcrumb(@"vdl:super-done");
     UITableView *tv = nil;
