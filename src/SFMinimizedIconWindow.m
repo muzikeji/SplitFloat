@@ -57,6 +57,7 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
 @property (nonatomic) CGFloat currentSize;
 @property (nonatomic, readwrite) BOOL collapsed;
 @property (nonatomic, strong) NSTimer *autoHideTimer;
+@property (nonatomic) CGFloat dragBaseLevel;
 @property (nonatomic) CGPoint dragStartCenter;
 @property (nonatomic) CGPoint dragStartPoint;
 @property (nonatomic) BOOL dragging;
@@ -126,7 +127,9 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
 
     _appInfo = appInfo;
     _currentSize = initialSize;
-    self.windowLevel = SFWindowLevelBase + 60.0;
+    // 必须压在「把手指针窗口」之上：图标默认就贴在屏幕边缘，层级低于把手时
+    // 触摸会先被把手那条热区吃掉，表现为「图标点不动、也拖不动」。
+    self.windowLevel = SFWindowLevelHandle + 100.0;
     self.backgroundColor = [UIColor clearColor];
     self.rootViewController = [[UIViewController alloc] init];
     self.rootViewController.view.backgroundColor = [UIColor clearColor];
@@ -165,7 +168,7 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
 
 - (void)buildMirrorWindowWithIcon:(UIImage *)icon {
     UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, _currentSize, _currentSize)];
-    window.windowLevel = SFWindowLevelBase + 70.0;
+    window.windowLevel = SFWindowLevelHandle + 120.0;
     window.backgroundColor = [UIColor clearColor];
     window.rootViewController = [[UIViewController alloc] init];
     window.rootViewController.view.backgroundColor = [UIColor clearColor];
@@ -359,6 +362,9 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
             self.dragging = YES;
             self.dragStartCenter = self.center;
             self.dragStartPoint = point;
+            self.dragBaseLevel = self.windowLevel;
+            self.windowLevel = SFWindowLevelHandle + 400.0;
+            self.mirrorWindow.windowLevel = SFWindowLevelHandle + 420.0;
             [UIView animateWithDuration:0.12 animations:^{
                 self.transform = CGAffineTransformMakeScale(1.06, 1.06);
                 self.mirrorWindow.transform = self.transform;
@@ -379,6 +385,7 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
                            MIN(center.y, screen.height - size / 2.0 - 40.0));
             self.center = center;
             self.mirrorWindow.center = center;
+            [self applyFrames];
             break;
         }
 
@@ -390,9 +397,16 @@ static NSString *const SFIconPositionsKey = @"SFMinimizedIconPositions";
                 self.transform = CGAffineTransformIdentity;
                 self.mirrorWindow.transform = CGAffineTransformIdentity;
             }];
+            self.windowLevel = self.dragBaseLevel > 0.0 ? self.dragBaseLevel : (SFWindowLevelHandle + 100.0);
+            self.mirrorWindow.windowLevel = self.windowLevel + 20.0;
+            // 记住落点：同一个 App 下次缩小还在这个位置
             [self saveOrigin:self.frame.origin];
+            [self applyFrames];
             // 拖完按所在半边决定默认贴哪边，下次新图标沿用
-            self.alignRight = (self.frame.origin.x + self.frame.size.width / 2.0) > [self spaceBounds].size.width / 2.0;
+            BOOL right = (self.frame.origin.x + self.frame.size.width / 2.0) > [self spaceBounds].size.width / 2.0;
+            if (right != self.alignRight) {
+                self.alignRight = right;   // setter 会 layoutInSlot，落点已存进偏好，不会跳回默认位
+            }
             [self scheduleAutoHide];
             break;
         }
