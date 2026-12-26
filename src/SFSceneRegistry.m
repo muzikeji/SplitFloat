@@ -212,12 +212,6 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
 
 + (void)pinSceneToPortrait:(id)scene {
     if (!scene) return;
-    // 窗口空间本身就是横的时候不要再把 App 钉竖屏：否则画面是竖的、卡片是横的，反而留黑边
-    UIWindowScene *windowScene = SFActiveWindowScene();
-    if (windowScene) {
-        CGSize space = windowScene.coordinateSpace.bounds.size;
-        if (space.width > space.height) return;
-    }
     @try {
         if (![scene respondsToSelector:@selector(settings)]) return;
         id settings = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(settings));
@@ -225,22 +219,24 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
         id mutable = ((id (*)(id, SEL))objc_msgSend)(settings, @selector(mutableCopy));
         if (!mutable) return;
 
-        // ① 方向钉竖屏
+        // 场景方向和尺寸都跟着「卡片内容朝向」走：竖着看就钉竖屏、横着看就钉横屏。
+        // 只钉竖屏会让横屏小窗里塞进一张竖屏画面（两侧大黑边），
+        // 只改方向不改尺寸则 App 仍按原屏幕尺寸排版（上下两条黑边）。
+        CGFloat angle = SFContentRotationAngle();
+        UIInterfaceOrientation io = UIInterfaceOrientationPortrait;
+        if (angle > 0.7)       io = UIInterfaceOrientationLandscapeRight;
+        else if (angle < -0.7) io = UIInterfaceOrientationLandscapeLeft;
+
         SEL ioSelector = NSSelectorFromString(@"setInterfaceOrientation:");
         if ([mutable respondsToSelector:ioSelector]) {
-            ((void (*)(id, SEL, NSInteger))objc_msgSend)(mutable, ioSelector,
-                                                        (NSInteger)UIInterfaceOrientationPortrait);
+            ((void (*)(id, SEL, NSInteger))objc_msgSend)(mutable, ioSelector, (NSInteger)io);
         }
-        // ② 关键：场景尺寸也钉成竖屏。只改方向不改尺寸时，App 仍按横屏屏幕尺寸排一遍版，
-        //    塞进竖卡片里就是「上下两条大黑边」。
         SEL frameSelector = NSSelectorFromString(@"setFrame:");
         if ([mutable respondsToSelector:frameSelector]) {
-            CGRect screen = SFScreenBounds();
-            CGFloat w = MIN(screen.size.width, screen.size.height);
-            CGFloat h = MAX(screen.size.width, screen.size.height);
-            if (w > 1.0 && h > 1.0) {
+            CGSize visual = SFVirtualScreenSize();
+            if (visual.width > 1.0 && visual.height > 1.0) {
                 ((void (*)(id, SEL, CGRect))objc_msgSend)(mutable, frameSelector,
-                                                          CGRectMake(0, 0, w, h));
+                                                          CGRectMake(0, 0, visual.width, visual.height));
             }
         }
         if ([scene respondsToSelector:@selector(updateSettings:withTransitionContext:)] ||
@@ -248,7 +244,7 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
             [self pushSettings:mutable toScene:scene];
         }
     } @catch (NSException *e) {
-        SFLog(@"钉竖屏失败: %@", e.reason);
+        SFLog(@"钉方向失败: %@", e.reason);
     }
 }
 

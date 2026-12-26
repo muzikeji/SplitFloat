@@ -207,7 +207,7 @@ static void SFURLTargetCallback(CFNotificationCenterRef center, void *observer,
         }
         [window relayoutForScreenRotation];
     }
-    SFFileLog(@"设备方向变化：%ld 场景空间=%.0fx%.0f（小窗保持竖屏，不跟随旋转）",
+    SFFileLog(@"设备方向变化：%ld 场景空间=%.0fx%.0f（卡片跟随设备转正，占地按屏幕重算）",
               (long)orientation,
               SFActiveWindowScene().coordinateSpace.bounds.size.width,
               SFActiveWindowScene().coordinateSpace.bounds.size.height);
