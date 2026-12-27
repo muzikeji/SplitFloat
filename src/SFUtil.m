@@ -171,18 +171,28 @@ static NSInteger SFFrontSceneInterfaceOrientation(void) {
 // 横屏时把内容转多少度，才能让 App 的「顶部」朝远离用户的宽边（绝不朝灵动岛）：
 // 竖屏空间里任一 ±90° 都会让顶部指向左右宽边，不会指向灵动岛；具体左右由场景方向决定。
 CGFloat SFContentRotationAngle(void) {
-    NSInteger front = SFFrontSceneInterfaceOrientation();
+    // ① 先看「用户是怎么拿手机的」：小窗要不要转正，只取决于手机姿态。
+    //    以前先读前台场景的界面方向，可小窗里的 App 大多是竖屏，
+    //    于是手机横过来、前台场景仍报竖屏 → 角度算成 0 → 卡片永远不跟着转。
+    UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
+    if (orientation == UIDeviceOrientationUnknown ||
+        orientation == UIDeviceOrientationFaceUp ||
+        orientation == UIDeviceOrientationFaceDown) {
+        orientation = gSFLastKnownOrientation;
+    }
     // UIInterfaceOrientation 与设备方向是反着命名的（界面说是 LandscapeRight，
     // 设备就是向左转），所以这里两个来源用同一套符号。
+    if (orientation == UIDeviceOrientationLandscapeLeft)  return M_PI_2;
+    if (orientation == UIDeviceOrientationLandscapeRight) return -M_PI_2;
+    if (orientation == UIDeviceOrientationPortrait ||
+        orientation == UIDeviceOrientationPortraitUpsideDown) return 0.0;
+
+    // ② 姿态判断不出来时，才退到前台场景的界面方向
+    NSInteger front = SFFrontSceneInterfaceOrientation();
     if (front == UIInterfaceOrientationLandscapeRight) return M_PI_2;
     if (front == UIInterfaceOrientationLandscapeLeft)  return -M_PI_2;
 
-    UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
-    if (orientation == UIDeviceOrientationUnknown) orientation = gSFLastKnownOrientation;
-    if (orientation == UIDeviceOrientationLandscapeLeft)  return M_PI_2;
-    if (orientation == UIDeviceOrientationLandscapeRight) return -M_PI_2;
-
-    // 再退一步看 SpringBoard 自己的场景
+    // ③ 再退一步看 SpringBoard 自己的场景
     if (@available(iOS 13.0, *)) {
         UIWindowScene *scene = SFActiveWindowScene();
         if (scene) {

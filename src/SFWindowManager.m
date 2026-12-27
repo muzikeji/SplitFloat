@@ -41,6 +41,7 @@
 @property (nonatomic) BOOL swipeTracking;
 @property (nonatomic) BOOL swipeVetoed;
 @property (nonatomic) BOOL lastLandscape;
+@property (nonatomic) CGFloat lastAngle;
 @end
 
 @interface SFWindowManager ()
@@ -71,6 +72,7 @@
         _summonViews = [NSHashTable weakObjectsHashTable];
         _summonGestures = [NSMutableArray array];
         _lastLandscape = SFDeviceIsLandscape();
+        _lastAngle = SFContentRotationAngle();
     }
     return self;
 }
@@ -193,10 +195,17 @@ static void SFURLTargetCallback(CFNotificationCenterRef center, void *observer,
         o == UIDeviceOrientationFaceUp ||
         o == UIDeviceOrientationFaceDown) return;
 
-    // 只有「竖屏 ↔ 横屏」真的翻转时才重排，避免拿在手里轻微晃动就把卡片弹回默认位置
-    BOOL landscape = SFDeviceIsLandscape();
-    if (landscape == self.lastLandscape) return;
+    // 只有「横竖真的变了」或「横屏方向换了边」才重排，
+    // 避免拿在手里轻微晃动就把卡片弹回默认位置
+    CGFloat angle = SFContentRotationAngle();
+    BOOL landscape = (angle != 0.0);
+    BOOL flipped = (angle > 0.0) != (self.lastAngle > 0.0);
+    if (landscape == self.lastLandscape && !flipped) return;
     self.lastLandscape = landscape;
+    self.lastAngle = angle;
+
+    // 小窗里的 App 也要跟着转，否则画面还是竖屏排版，塞进横卡里就被拉伸
+    [SFSceneRegistry pinAllHostedScenesToContentOrientation];
 
     SFFileLog(@"设备方向变化：%ld 横屏=%@ virtual=%.0fx%.0f",
               (long)o, SFDeviceIsLandscape() ? @"是" : @"否",
@@ -208,6 +217,17 @@ static void SFURLTargetCallback(CFNotificationCenterRef center, void *observer,
         [window relayoutForScreenRotation];
     }
     [[SFEdgeHandleWindow sharedHandle] applyPreferences];
+
+    // App 自己也会在方向变化后按自己的 supportedInterfaceOrientations 改回去，
+    // 稍后再兜一次，保证横屏画面是横的
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [SFSceneRegistry pinAllHostedScenesToContentOrientation];
+        for (NSString *bundleIdentifier in [self.openOrder copy]) {
+            SFFloatingWindow *window = self.windows[bundleIdentifier];
+            if (window) [window relayoutForScreenRotation];
+        }
+    });
 }
 
 // 加载成功横幅：只要 dylib 被 SpringBoard 加载，就会在桌面顶部闪一下。

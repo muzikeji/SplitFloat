@@ -292,13 +292,20 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
 
     CGSize foot = CGSizeZero;
     if (self.rotatedMode) {
-        // 横屏：用户看到的那一维才是「宽度」。可见高度锁成手机宽度（短边），宽度按比例。
-        CGFloat visibleHeight = space.size.width - 20.0;
-        CGFloat visibleWidth  = visibleHeight * (space.size.height / MAX(space.size.width, 1.0)) * widthRatio;
-        visibleWidth = MAX(visibleHeight * 1.1,
-                           MIN(visibleWidth, space.size.height - 20.0));
-        // 空间里是转过的：宽高互换
-        foot = CGSizeMake(floor(visibleHeight), floor(visibleWidth));
+        // 横屏：卡片要按「横过来的整块屏幕」的比例做，App 画面才能正好铺满、不被拉变形。
+        // 用户看到的长边 = 横屏屏幕长边，短边按同一比例算。
+        CGSize visual = [self visualSize];                       // 852x393（横屏虚拟屏）
+        CGFloat perWidth = visual.height / MAX(visual.width, 1.0);
+        CGFloat logicalWidth = floor(visual.width * widthRatio); // 用户看到的宽
+        CGFloat logicalHeight = floor(logicalWidth * perWidth);
+        // 占地 = 逻辑宽高互换（窗口坐标空间仍是竖的）
+        CGFloat maxFootWidth  = space.size.width - 16.0;
+        CGFloat maxFootHeight = space.size.height - 16.0;
+        CGFloat k = MIN(1.0, MIN(maxFootWidth / MAX(logicalHeight, 1.0),
+                                  maxFootHeight / MAX(logicalWidth, 1.0)));
+        logicalWidth  = floor(logicalWidth * k);
+        logicalHeight = floor(logicalHeight * k);
+        foot = CGSizeMake(MAX(60.0, logicalHeight), MAX(60.0, logicalWidth));
     } else {
         CGSize visual = [self visualSize];
         CGFloat width  = floor(visual.width * widthRatio);
@@ -347,14 +354,8 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
     CGSize box = _sceneContainer.bounds.size;
     if (box.width <= 1 || box.height <= 1) return;
 
-    if (self.rotatedMode) {
-        // 横屏：让 App 直接按卡片尺寸排版，卡片再整体转 90°，用户看到的就是正着的横屏小窗
-        content.transform = CGAffineTransformIdentity;
-        content.bounds = CGRectMake(0, 0, box.width, box.height);
-        content.center = CGPointMake(box.width / 2.0, box.height / 2.0);
-        return;
-    }
-
+    // 竖屏就是屏幕尺寸；横屏时 visualSize 已换成横屏虚拟屏（852x393）。
+    // 永远「等比缩放铺满」，绝不再把画面直接拉伸到卡片尺寸（那会把 App 扯变形）。
     CGSize visual = [self visualSize];
     if (visual.width <= 1 || visual.height <= 1) return;
 
@@ -389,6 +390,8 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
 // 横屏时卡片是横的，纵向游戏也不会再把小窗挤成一条竖条。
 - (void)relayoutForScreenRotation {
     if (self.hidden || self.minimized) return;
+    [SFSceneRegistry pinSceneToContentOrientation:
+        [SFSceneRegistry sceneForBundleIdentifier:self.appInfo.bundleIdentifier]];
     [self resetFrame];
     [self layoutChrome];
     [self updateContentLayout];
@@ -527,29 +530,43 @@ static const CGFloat SFSwipeUpZone = 56.0;        // 底部上划真正认手势
         }
 
         case UIGestureRecognizerStateChanged: {
-            CGSize screen = [self spaceBounds].size;
-            CGRect frame = self.panStartFrame;
+            CGRect spaceRect = [self spaceBounds];
+            CGRect frame = self.frame;
             CGFloat dx = point.x - self.panStartPoint.x;
             CGFloat dy = point.y - self.panStartPoint.y;
-            CGFloat perWidth = [self heightPerWidth];          // 高 / 宽
-            CGFloat perWidthInverse = 1.0 / MAX(perWidth, 0.001); // 宽 / 高
+            CGFloat perWidth = [self heightPerWidth];          // 高 / 宽（内容朝向）
+            CGSize logical = self.cardLogicalSize;
+            if (logical.width <= 1.0) logical = frame.size;
 
-            // 比例锁死：横向拖动按 x 算，纵向拖动按 y 折算成宽度，斜着拖取更大的那个
-            CGFloat delta = (fabs(dx) >= fabs(dy)) ? dx : dy * perWidthInverse;
-            CGFloat width  = MAX(SFWindowMinWidth, frame.size.width + delta);
-            CGFloat height = width * perWidth;
+            // 全部在「卡片逻辑坐标」里算宽高，最后再换成窗口占地
+            CGFloat deltaWidth;
+            if (self.rotatedMode) {
+                // 卡片转了 90°：屏幕上的竖直位移才是逻辑横向（宽度）方向
+                CGFloat sign = (self.rotationAngle >= 0.0) ? 1.0 : -1.0;
+                deltaWidth = dy * sign;
+            } else {
+                // 竖屏：横向拖按 x 算，纵向拖按 y 折算成宽度，斜着拖取更大的那个
+                deltaWidth = (fabs(dx) >= fabs(dy)) ? dx : dy / MAX(perWidth, 0.001);
+            }
 
-            if (frame.origin.x + width > screen.width - 8.0) {
-                width  = screen.width - frame.origin.x - 8.0;
-                height = width * perWidth;
+            CGFloat logicalWidth  = MAX(SFWindowMinWidth, logical.width + deltaWidth);
+            CGFloat logicalHeight = MAX(SFWindowMinHeight, logicalWidth * perWidth);
+            CGSize foot = self.rotatedMode ? CGSizeMake(logicalHeight, logicalWidth)
+                                           : CGSizeMake(logicalWidth, logicalHeight);
+
+            // 别让卡片长到屏幕外
+            CGFloat maxWidth  = spaceRect.size.width - frame.origin.x - 8.0;
+            CGFloat maxHeight = spaceRect.size.height - frame.origin.y - 8.0;
+            if (foot.width > maxWidth || foot.height > maxHeight) {
+                CGFloat k = MIN(maxWidth / MAX(foot.width, 1.0), maxHeight / MAX(foot.height, 1.0));
+                if (k < 1.0) {
+                    foot.width  = floor(foot.width * k);
+                    foot.height = floor(foot.height * k);
+                }
             }
-            if (frame.origin.y + height > screen.height - 8.0) {
-                height = screen.height - frame.origin.y - 8.0;
-                width  = height * perWidthInverse;
-            }
-            width  = MAX(SFWindowMinWidth, width);
-            height = width * perWidth;
-            frame.size = CGSizeMake(width, height);
+            foot.width  = MAX(60.0, foot.width);
+            foot.height = MAX(60.0, foot.height);
+            frame.size = foot;
             self.frame = frame;
             break;
         }
@@ -790,6 +807,10 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 }
 
 - (void)startScene {
+    // 先让 App 场景按卡片当前朝向摆好，再等画面挂上来（不然会按竖屏排一遍版）
+    [SFSceneRegistry pinSceneToContentOrientation:
+        [SFSceneRegistry sceneForBundleIdentifier:self.appInfo.bundleIdentifier]];
+
     _spinner.hidden = NO;
     [_spinner startAnimating];
     _hintLabel.hidden = NO;
@@ -831,6 +852,8 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     UIView *content = self.sceneHost.contentView;
     if (ok && content && content.subviews.count > 0) {
         if (content.superview != _sceneContainer) [_sceneContainer insertSubview:content atIndex:0];
+        [SFSceneRegistry pinSceneToContentOrientation:
+            [SFSceneRegistry sceneForBundleIdentifier:self.appInfo.bundleIdentifier]];
         [self updateContentLayout];
         _loadingView.hidden = YES;
         SFLog(@"%@ 已在小窗中运行", self.appInfo.bundleIdentifier);

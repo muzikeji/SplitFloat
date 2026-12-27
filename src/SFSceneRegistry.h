@@ -19,6 +19,9 @@
 + (NSString *)layerStorageDescriptionForScene:(id)scene;
 
 + (void)setScene:(id)scene foreground:(BOOL)foreground;
+// 让小窗里的 App 跟着卡片朝向转：竖着看钉竖屏，横着看钉横屏
++ (void)pinSceneToContentOrientation:(id)scene;
++ (void)pinAllHostedScenesToContentOrientation;
 // 相机专用：除了前台标记，还要把 deactivationReasons 清零并重推一次设置，
 // 否则 AVCaptureSession 会判定「App 不在前台」直接失败（界面正常、画面全黑）
 + (void)wakeCameraForBundleIdentifier:(NSString *)bundleIdentifier;

@@ -1,6 +1,7 @@
 #import "SFSceneRegistry.h"
 #import "SFPrivateAPI.h"
 #import "SFConfig.h"
+#import "SFUtil.h"
 #import "SFDiagnostics.h"
 #import "SFPreferences.h"
 
@@ -208,6 +209,49 @@ static NSMutableDictionary<NSString *, dispatch_source_t> *SFKeepAliveTimers(voi
 }
 
 #pragma mark - 前台状态
+
+// 把小窗里的 App 场景「转成卡片当前朝下的方向」：
+// 竖着看钉竖屏、横着看钉横屏；场景尺寸也跟着换成对应的虚拟屏尺寸。
+// 不钉的话，App 会一直按竖屏排版，塞进横卡里就是整块画面被拉伸或两侧留黑。
++ (void)pinSceneToContentOrientation:(id)scene {
+    if (!scene) return;
+    @try {
+        if (![scene respondsToSelector:@selector(settings)]) return;
+        id settings = ((id (*)(id, SEL))objc_msgSend)(scene, @selector(settings));
+        if (![settings respondsToSelector:@selector(mutableCopy)]) return;
+        id mutable = ((id (*)(id, SEL))objc_msgSend)(settings, @selector(mutableCopy));
+        if (!mutable) return;
+
+        CGFloat angle = SFContentRotationAngle();
+        UIInterfaceOrientation io = UIInterfaceOrientationPortrait;
+        if (angle > 0.7)       io = UIInterfaceOrientationLandscapeRight;
+        else if (angle < -0.7) io = UIInterfaceOrientationLandscapeLeft;
+
+        SEL ioSelector = NSSelectorFromString(@"setInterfaceOrientation:");
+        if ([mutable respondsToSelector:ioSelector]) {
+            ((void (*)(id, SEL, NSInteger))objc_msgSend)(mutable, ioSelector, (NSInteger)io);
+        }
+        SEL frameSelector = NSSelectorFromString(@"setFrame:");
+        if ([mutable respondsToSelector:frameSelector]) {
+            CGSize visual = SFVirtualScreenSize();
+            if (visual.width > 1.0 && visual.height > 1.0) {
+                ((void (*)(id, SEL, CGRect))objc_msgSend)(mutable, frameSelector,
+                                                          CGRectMake(0, 0, visual.width, visual.height));
+            }
+        }
+        [self pushSettings:mutable toScene:scene];
+        SFLog(@"钉场景方向 %ld（%@）", (long)io, NSStringFromCGSize(SFVirtualScreenSize()));
+    } @catch (NSException *e) {
+        SFLog(@"钉场景方向失败: %@", e.reason);
+    }
+}
+
++ (void)pinAllHostedScenesToContentOrientation {
+    for (NSString *bundleIdentifier in [self managedBundleIdentifiers]) {
+        id scene = [self sceneForBundleIdentifier:bundleIdentifier];
+        if (scene) [self pinSceneToContentOrientation:scene];
+    }
+}
 
 + (void)setScene:(id)scene foreground:(BOOL)foreground {
     if (!scene) return;
